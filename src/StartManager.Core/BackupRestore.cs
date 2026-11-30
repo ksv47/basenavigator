@@ -59,7 +59,8 @@ public sealed class RestorePlan
 /// <param name="Kept">A folder that holds the previous files of the base after a failure that could not put them all back.</param>
 /// <param name="Unchecked">Nothing was done: the file base could not be checked for sessions. The UI asks and runs again with
 /// <see cref="RestoreRequest.ProceedWithoutBusyCheck"/>.</param>
-public sealed record RestoreResult(bool Success, string Message, string Log = "", string? Kept = null, bool Unchecked = false);
+/// <param name="Cancelled">Stopped by the user with the base as it was: shown as information, not as an error (Linux check 3v, Н4).</param>
+public sealed record RestoreResult(bool Success, string Message, string Log = "", string? Kept = null, bool Unchecked = false, bool Cancelled = false);
 
 public static class BackupRestore
 {
@@ -152,20 +153,20 @@ public static class BackupRestore
         if (plan.Format == BackupFormat.Zip)
         {
             try { Unpack(plan, progress, cancel); return new(true, "Данные информационной базы загружены из архива."); }
-            catch (OperationCanceledException) { return new(false, "Загрузка отменена. Информационная база не изменена."); }
+            catch (OperationCanceledException) { return new(false, "Загрузка отменена. Информационная база не изменена.", Cancelled: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             { return new(false, "Загрузка не выполнена: " + ex.Message); }
         }
         try { BackupRun.CheckClient(request.Client); }
         catch (ArgumentException ex) { return new(false, ex.Message); }
         var title = plan.Format == BackupFormat.Dt ? "Загрузка информационной базы" : "Загрузка конфигурации";
-        if (cancel.IsCancellationRequested) return new(false, "Загрузка отменена.");
+        if (cancel.IsCancellationRequested) return new(false, "Загрузка отменена.", Cancelled: true);
         // A file base is copied aside first: a load that fails half way (or is stopped) is undone (Codex audit, part 2).
         SafetyCopy? safety = null;
         if (plan.Recoverable)
         {
             try { safety = SafetyCopy.Make(plan, request.Base.Location, progress, cancel); }
-            catch (OperationCanceledException) { return new(false, "Загрузка отменена. Информационная база не изменена."); }
+            catch (OperationCanceledException) { return new(false, "Загрузка отменена. Информационная база не изменена.", Cancelled: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { return new(false, "Загрузка не выполнена: не удалось сделать страховочную копию базы. " + ex.Message + " Информационная база не изменена."); }
         }
@@ -197,7 +198,8 @@ public static class BackupRestore
         if (!outcome.Ended) return new(false, message + $" Прежние файлы базы сохранены в каталоге {safety.Folder}: верните их после завершения 1С.", log, safety.Folder);
         var lost = safety.PutBack();
         return lost.Count == 0
-            ? new(false, message + " Информационная база возвращена в прежнее состояние.", log)
+            // A cancel whose base came back whole is clean; a server base, a 1C not stopped or files not put back stay errors.
+            ? new(false, message + " Информационная база возвращена в прежнее состояние.", log, Cancelled: outcome.Cancelled)
             : new(false, message + $" Не все прежние файлы базы возвращены ({string.Join(", ", lost)}): они в каталоге {safety.Folder}.", log, safety.Folder);
     }
 

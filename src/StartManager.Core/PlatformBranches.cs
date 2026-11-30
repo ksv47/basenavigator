@@ -39,6 +39,10 @@ public static class PlatformBranches
 
     public static bool IsBranch(string? value) => value is not null && Shown.Contains(value);
 
+    /// <summary>The version a new rule is offered with: the branch itself for the editor of a branch (issue #2: 8.3 was offered to
+    /// the branch 8.2 and refused by its own check), else 8.3.</summary>
+    public static string DefaultRuleVersion(string? branch) => branch is not null && IsBranch(branch) ? branch : "8.3";
+
     /// <summary>8.3 of 8.3, 8.3.27 or 8.3.27.1989; null for anything else.</summary>
     public static string? Family(string? version)
     {

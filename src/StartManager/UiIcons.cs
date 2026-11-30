@@ -129,6 +129,23 @@ internal static class UiIcons
                 Draw("M2,2 H4 V8 H2 Z M0,4 H6 V6 H0 Z", "#55A786", true);
                 Draw("M7,4 H15 V11 H2 V9 H5 V7 H7 Z M2,12 H15 V13 H2 Z", "#4B9A91", true);
                 Draw("M8,5 H15 V10 H5 V9 H6 V8 H7 V7 H8 Z", "#4BA881", true); break;
+            case "info":
+                // The kinds of a message (step 3v), as the system message boxes of the original: a blue disc with a white «i»…
+                Draw("M15,8 A7,7 0 1 1 1,8 A7,7 0 1 1 15,8 Z", "#2F6FD0", true);
+                Draw("M9.1,4.4 A1.1,1.1 0 1 1 6.9,4.4 A1.1,1.1 0 1 1 9.1,4.4 Z M7,6.6 h2 v6 h-2 Z", "#FFFFFF", true); break;
+            case "question":
+                // …a blue disc with a white «?»…
+                Draw("M15,8 A7,7 0 1 1 1,8 A7,7 0 1 1 15,8 Z", "#2F6FD0", true);
+                Draw("M5.7,6.1 A2.3,2.3 0 1 1 9.1,8.1 Q8,8.7 8,10.1", "#FFFFFF", width: 1.8);
+                Draw("M9.1,12.3 A1.1,1.1 0 1 1 6.9,12.3 A1.1,1.1 0 1 1 9.1,12.3 Z", "#FFFFFF", true); break;
+            case "error":
+                // …a red disc with a white cross…
+                Draw("M15,8 A7,7 0 1 1 1,8 A7,7 0 1 1 15,8 Z", "#D33A3A", true);
+                Draw("M5.4,5.4 L10.6,10.6 M10.6,5.4 L5.4,10.6", "#FFFFFF", width: 1.9); break;
+            case "warning":
+                // …and a yellow triangle with a dark «!» (the warning of a load, the original's Image1).
+                Draw("M8,1 L15.3,14.6 H0.7 Z", "#F2B705", true);
+                Draw("M7.1,5.4 h1.8 v5 h-1.8 Z M7.1,11.6 h1.8 v1.8 h-1.8 Z", "#2B2B2B", true); break;
             case "clock":
                 // Traced from the original status bar clock (StatusImage1): a dark ring, a white face and blue hands.
                 Draw("M15,8 A7,7 0 1 1 1,8 A7,7 0 1 1 15,8 Z", "#FFFFFF", true);

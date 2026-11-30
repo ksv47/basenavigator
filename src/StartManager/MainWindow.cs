@@ -635,8 +635,7 @@ public sealed partial class MainWindow : Window
         if (loadFailed || reading || closed || (clicked ?? Selected()) is not { } entry) return;
         var source = ActivitySource;
         // The parameters as the start gets them: the branch's (Настройки платформы) before the base's own; kept once when unchanged.
-        var dialog = new LaunchParametersWindow(entry with { AdditionalParameters = PlatformBranches.ForStart(library, entry).EffectiveParameters }, designer);
-        typography.ApplyDialog(dialog);
+        var dialog = new LaunchParametersWindow(entry with { AdditionalParameters = PlatformBranches.ForStart(library, entry).EffectiveParameters }, designer, typography);
         var options = await dialog.ShowDialog<LaunchOptions?>(this);
         if (options is null) { RestoreListFocus(); return; }
         // A reload while the modal dialog was open must not launch an old address under the new source.
@@ -1184,7 +1183,9 @@ public sealed partial class MainWindow : Window
         { await Edit(null, new BaseEntry { Kind = ConnectionKind.Web, PlatformVersion = place.Family }); return; }
         var group = (bases.SelectedItem as LibraryRow)?.Group ?? "";
         if (await NewBaseWindow.Show(this, typography, library, place.Kind, place.Family, installations, group) is not { } result) { RestoreListFocus(); return; }
-        if (!result.Created) { await Edit(null, result.Entry); return; }
+        // What of the user's connection string was not taken is said where the user goes next: the bottom line of the properties for a
+        // connected base, the status line for a created one (Grok audit of step 3b, P2).
+        if (!result.Created) { await Edit(null, result.Entry, notice: result.Notice); return; }
         // The base exists on the disk now; the list is written after it. A refusal of the list leaves the base where it is and says so.
         // The list may have changed while the platform worked: the name is made unique against the list as it is now.
         var added = result.Entry;
@@ -1193,14 +1194,14 @@ public sealed partial class MainWindow : Window
         if (await Persist(library with { Bases = library.Bases.Append(added).ToList() }, ensureId: added.Id))
         {
             search.Text = ""; collapsed.Clear(); collapsedSections.Clear(); Refresh(added.Id);
-            status.Text = $"Информационная база «{added.Name}» создана и добавлена в список: {added.Location}";
+            status.Text = $"Информационная база «{added.Name}» создана и добавлена в список: {added.Location}" + (result.Notice is { } notice ? " " + notice : "");
         }
         else status.Text = $"Информационная база создана ({added.Location}), но список не сохранён или сохранён не полностью: {status.Text} " +
             "Проверьте список; при необходимости подключите базу командой «Добавить» → «Подключить существующую информационную базу».";
         RestoreListFocus();
     }
 
-    private async Task Edit(BaseEntry? entry, BaseEntry? preset = null, int page = 0)
+    private async Task Edit(BaseEntry? entry, BaseEntry? preset = null, int page = 0, string? notice = null)
     {
         if (entry is null && ListLocked()) return;
         var vault = new PasswordVault(store.PathName);
@@ -1312,7 +1313,7 @@ public sealed partial class MainWindow : Window
             commonAtOpen is not null ? CommonReadOnly(commonAtOpen) + " Сохраняются только «Дополнительные параметры» — в настройках программы." : null,
             page, backupScenarios, backupWarning,
             sharedList is null ? ParametersPlace.Profile : ReadOnlyList is not null || CommonOf(entry) is not null ? ParametersPlace.ReadOnlyList : ParametersPlace.List,
-            CommonLists.ListFileOf(commonAtOpen, sharedList is not null ? library.ListPath : null));
+            CommonLists.ListFileOf(commonAtOpen, sharedList is not null ? library.ListPath : null), notice);
         typography.ApplyDialog(dialog);
         // The least size grows with the font as the window does (as «Выбор группы»), so a large font keeps a page of a few rows.
         // At least its two buttons side by side and, in the narrow layout, the heading, a few sections and a page of several fields above
@@ -1580,7 +1581,7 @@ internal sealed class BaseDialog : Window
         string? passwordWarning, Func<BaseEntry, IReadOnlyDictionary<PasswordRole, string?>, string?, Task<string?>> saveEntry,
         Func<Window, string, IEnumerable<string>, string, Task<bool>> confirm, UiTypography? typography = null, BaseEntry? preset = null,
         string? readOnly = null, int startPage = 0, BackupScenarioSet? backupScenarios = null, string? backupWarning = null,
-        ParametersPlace parametersPlace = ParametersPlace.Profile, string? listFile = null)
+        ParametersPlace parametersPlace = ParametersPlace.Profile, string? listFile = null, string? notice = null)
     {
         var draftEntry = entry ?? new BaseEntry();
         // A new base may come with its connection (the original's «Подключить существующую информационную базу»).
@@ -1717,6 +1718,26 @@ internal sealed class BaseDialog : Window
         { var box = Short(new TextBox { Text = value }); AutomationProperties.SetName(box, automation); return box; }
         var proxyServer = ProxyText(entry?.ProxyServer ?? "", "Адрес прокси-сервера");
         var proxyPort = ProxyText(entry?.ProxyPort ?? "", "Порт прокси-сервера");
+        // Digits only, five at most (decision of the user 12.11.2026): what is typed or pasted passes LaunchAuthentication.PortInput;
+        // the port of the list is shown and saved as it is, and the range is checked by «Сохранить». No MaxLength: it is not needed
+        // with the filter and would not have to touch a longer value of the list.
+        proxyPort.AddHandler(InputElement.TextInputEvent, (_, e) =>
+        {
+            var kept = LaunchAuthentication.PortInput(proxyPort.Text, proxyPort.SelectionStart, proxyPort.SelectionEnd, e.Text);
+            if (kept.Length == 0) e.Handled = true; else e.Text = kept;
+        }, RoutingStrategies.Tunnel);
+        // Ctrl+V, Shift+Insert and the menu's «Вставить» (TextBox.Paste) inserted the clipboard as it is: it goes through the same
+        // filter as typing, as one input (one undo step, the selection replaced).
+        proxyPort.PastingFromClipboard += async (_, e) =>
+        {
+            e.Handled = true;
+            try
+            {
+                if (GetTopLevel(proxyPort)?.Clipboard is not { } clipboard || await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(clipboard) is not { Length: > 0 } text) return;
+                proxyPort.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Source = proxyPort, Text = text });
+            }
+            catch (Exception ex) { AppLog.Warning("proxy.port.paste.failed", ex); }
+        };
         var proxyUser = ProxyText(entry?.ProxyUser ?? "", "Пользователь прокси-сервера");
         // Filled once the proxy password exists (with the other passwords, below); a panel, as the authentication's, so the columns get
         // the page's width (in a ContentControl they were measured without it and not drawn, Grok audit 12.11, P1).
@@ -1803,8 +1824,7 @@ internal sealed class BaseDialog : Window
         additional.InnerRightContent = DialogLayout.Ellipsis("Параметры запуска 1С:Предприятие 8…", async () =>
         {
             var editor = new LaunchParametersWindow((entry ?? new BaseEntry()) with { Name = name.Text?.Trim() is { Length: > 0 } shown ? shown : "Новая база",
-                AdditionalParameters = additional.Text ?? "" }, designer: false, editString: true);
-            typography?.ApplyDialog(editor);
+                AdditionalParameters = additional.Text ?? "" }, designer: false, typography ?? UiTypography.Default, editString: true);
             if (await editor.ShowDialog<string?>(this) is { } text) { additional.Text = text; additional.Focus(); additional.CaretIndex = text.Length; }
         });
         launchSettings.Children.Add(DialogLayout.Field("Дополнительные параметры:", additional));
@@ -2280,6 +2300,13 @@ internal sealed class BaseDialog : Window
         {
             Title += " (общий список)";
             error.Text = readOnly; error.Foreground = UiColors.Muted;
+            save.Click += (_, _) => error.Foreground = UiColors.Error;
+        }
+        // A notice of the window that opened this one (the new base window: the parameters of a connection string not taken), grey in
+        // the same line until a save says something else.
+        else if (notice is not null)
+        {
+            error.Text = notice; error.Foreground = UiColors.Muted;
             save.Click += (_, _) => error.Foreground = UiColors.Error;
         }
         // The original's LabelV8Info under the pages: the list file of the base, muted, underlined under the pointer; a long path is

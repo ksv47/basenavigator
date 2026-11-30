@@ -292,7 +292,7 @@ public sealed partial class MainWindow
     {
         try { if (await owner.Launcher.LaunchUriAsync(new Uri(AboutInfo.RepositoryUrl))) return; AppLog.Warning("about.link.refused"); }
         catch (Exception ex) { AppLog.Warning("about.link.failed", ex); }
-        if (owner.IsVisible) await BackupDialogs.Inform(owner, typography, "О программе", $"Не удалось открыть адрес {AboutInfo.RepositoryUrl}.");
+        if (owner.IsVisible) await BackupDialogs.Inform(owner, typography, "О программе", $"Не удалось открыть адрес {AboutInfo.RepositoryUrl}.", error: true);
     }
 
     private static string WindowsName()

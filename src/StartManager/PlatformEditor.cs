@@ -24,8 +24,10 @@ internal sealed class PlatformEditor : StackPanel
     /// buttons and the explanations in tooltips that the keyboard opens too.</remarks>
     /// <param name="caption">The caption of the first row, e.g. «Платформа 1С 8.3:» of a branch (bold grey, as
     /// the original's lbRunMode83); none: «Выбор платформы:».</param>
+    /// <param name="branch">The branch (8.2) whose rule is edited: the version offered first and the only family of «Выбор версии
+    /// платформы»; none: the general rule or a base's own, every family.</param>
     public PlatformEditor(Window owner, string executable, PlatformRule? rule, bool individual = false, string importedVersion = "", UiTypography? typography = null,
-        string? caption = null, string? modeTip = null)
+        string? caption = null, string? modeTip = null, string? branch = null)
     {
         this.owner = owner; original = rule; Spacing = 6;
         TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
@@ -43,7 +45,7 @@ internal sealed class PlatformEditor : StackPanel
             }
             catch (Exception ex) { status!.Text = LegacyImport.ErrorMessage(ex); status.IsVisible = true; }
         }
-        version = new TextBox { Text = rule?.Version ?? (PlatformCatalog.IsVersion(importedVersion) ? importedVersion : "8.3") };
+        version = new TextBox { Text = rule?.Version ?? (PlatformCatalog.IsVersion(importedVersion) ? importedVersion : PlatformBranches.DefaultRuleVersion(branch)) };
         AutomationProperties.SetName(version, "Версия для подбора");
         architecture = new ComboBox { ItemsSource = new[] { "Автоматически", "Только x86 · 32 бита", "Только x64 · 64 бита", "Только ARM64", "Предпочитать x86", "Предпочитать x64" },
             SelectedIndex = (int)(rule?.Architecture ?? PlatformArchitecture.Any), HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -52,7 +54,7 @@ internal sealed class PlatformEditor : StackPanel
         async Task PickVersion()
         {
             var current = (PlatformArchitecture)architecture.SelectedIndex;
-            if (await PlatformVersionWindow.Show(owner, typography ?? UiTypography.Default, version.Text?.Trim() ?? "", current, [Client.Text ?? ""]) is not { } choice) return;
+            if (await PlatformVersionWindow.Show(owner, typography ?? UiTypography.Default, version.Text?.Trim() ?? "", current, [Client.Text ?? ""], branch) is not { } choice) return;
             version.Text = choice.Version;
             // «Все» on a release keeps the bitness chosen here; a build or x32/x64 sets its own.
             if (choice.Architecture != PlatformArchitecture.Any) architecture.SelectedIndex = (int)choice.Architecture;

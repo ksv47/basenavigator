@@ -280,7 +280,7 @@ internal sealed class SettingsWindow : Window
     {
         AppLog.Error("ui.command.failed", error);
         if (TopLevel.GetTopLevel(anchor) is Window { IsVisible: true } owner)
-            await BackupDialogs.Inform(owner, UiTypography.Default, text.TrimEnd('…'), "Команда не выполнена: " + LegacyImport.ErrorMessage(error));
+            await BackupDialogs.Inform(owner, UiTypography.Default, text.TrimEnd('…'), "Команда не выполнена: " + LegacyImport.ErrorMessage(error), error: true);
     }, shown => AppLog.Error("ui.command.message_failed", shown), () => AppLog.Info("ui.command.cancelled"));
     private static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
 
@@ -818,7 +818,7 @@ internal sealed class SettingsWindow : Window
             var current = saved.Branches.FirstOrDefault(x => x.Branch == branch);
             // As the original's block of a branch: its bold grey caption on the row of the way of choosing, then the file and the parameters.
             var editor = new PlatformEditor(this, current?.Executable ?? "", current?.PlatformRule, individual: true, typography: dialogType,
-                caption: $"Платформа 1С {branch}:", modeTip: BranchNote);
+                caption: $"Платформа 1С {branch}:", modeTip: BranchNote, branch: branch);
             editor.Changed += Invalidate; editor.Client.TextChanged += (_, _) => Invalidate();
             var parameters = Field($"Параметры запуска для {branch}", current?.Parameters ?? "");
             parameters.PlaceholderText = "Например, /DisableStartupMessages";
@@ -1157,7 +1157,7 @@ internal sealed class SettingsWindow : Window
         remove = Command("Удалить", async () => await Run(async () =>
         {
             if (set is null || Chosen() is not { } chosen) return;
-            if (!await BackupScenarioWindow.Ask(this, typography, "Удаление сценария", "Вы уверены, что хотите удалить сценарий резервирования?\n" + chosen.Name, safeDefault: true)) return;
+            if (!await BackupDialogs.Ask(this, typography, "Удаление сценария", "Вы уверены, что хотите удалить сценарий резервирования?\n" + chosen.Name, safeDefault: true)) return;
             var next = BackupScenarioEdit.Remove(set, chosen.Id);
             if (await Write(next) is { } failure) { ScenarioReport(failure, true); return; }
             Fill(next.Default?.Id);

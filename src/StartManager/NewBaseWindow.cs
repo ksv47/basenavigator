@@ -13,7 +13,8 @@ using StartManager.Core;
 namespace StartManager;
 
 /// <param name="Entry">A created base (already on disk), or the connection to attach (to be completed in the properties).</param>
-internal sealed record NewBaseResult(BaseEntry Entry, bool Created);
+/// <param name="Notice">What of the user's connection string was not taken (only the folder is), said in the next window.</param>
+internal sealed record NewBaseResult(BaseEntry Entry, bool Created, string? Notice = null);
 
 /// <summary>The original's «Размещение информационной базы» (FormSelectNew): a panel that drops from the «+» button with the place —
 /// this computer, a server, a web server — as three tiles and a button for each platform to create the base for.</summary>
@@ -79,15 +80,17 @@ internal static class NewBaseWindow
         IReadOnlyList<PlatformInstallation> installations, string group)
     {
         var onServer = kind == ConnectionKind.Server;
-        var dialog = new Window { Title = $"1С:Предприятие {family}", Width = 660, Height = 560, MinWidth = 420, MinHeight = 380,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        // Compact as the original's 524×433 and resizable, without «Свернуть» and «Развернуть» (BorderIcons = [biSystemMenu]; step 3b).
+        var dialog = new Window { Title = $"1С:Предприятие {family}", Width = 560, Height = 470,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var page = Page.Ways;
         var running = false;
         CancellationTokenSource? cancelRun = null;
         var state = new NewBaseConnection(kind);
 
         var heading = new TextBlock { Text = onServer ? "Создание информационной базы на сервере" : "Создание информационной базы локально",
-            FontWeight = FontWeight.SemiBold, Foreground = UiColors.SectionText, FontSize = typography.DialogSize + 3, TextWrapping = TextWrapping.Wrap };
+            // As the original's lbTitle: bold, blue, about 4/3 of the text (16 px at 11).
+            FontWeight = FontWeight.Bold, Foreground = UiColors.SectionText, FontSize = Math.Round(typography.DialogSize * 4 / 3), TextWrapping = TextWrapping.Wrap };
         var location = new TextBox { PlaceholderText = onServer ? "сервер\\имя_базы" : (OperatingSystem.IsWindows() ? @"D:\Базы\Новая" : "/home/user/bases/new") };
         AutomationProperties.SetName(location, "Размещение информационной базы");
         // The folder of the group (its own or its parent's, the original's GetParentFolder), else «Единый каталог информационных баз» of the
@@ -98,40 +101,85 @@ internal static class NewBaseWindow
             .OrderByDescending(x => Version.Parse(x)).ToList();
         var version = new ComboBox { ItemsSource = families, SelectedItem = family, MinWidth = 90 };
         AutomationProperties.SetName(version, "Версия платформы");
-        // The string is shown as it goes to 1C (values in single quotes); it is read-only until the pencil opens it (a server base only:
-        // the DBMS and the database are written there).
-        var connection = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Consolas, Menlo, monospace") };
+        // The string is shown as it goes to 1C (values in single quotes); it is read-only until the pencil opens it. A server base keeps
+        // the edited string whole (the DBMS and the database are written there); a file base takes its folder back into the place.
+        // A monospace face where every platform has one: Avalonia does not expand the fontconfig alias «monospace», so on Linux the string
+        // came in DejaVu Sans and '' looked like " (Linux check of step 3b, Н1); the families of the usual distributions are named.
+        var connection = new TextBox { IsReadOnly = true,
+            FontFamily = new FontFamily("Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Ubuntu Mono, Courier New, monospace") };
+        // As the original's btndtConnectString: on the face of the window with grey text while it only shows the string, a field again
+        // once the pencil opens it. Fluent paints the states from these resources, so local colours would not hold under the pointer.
+        void ConnectionFace()
+        {
+            foreach (var state in new[] { "", "PointerOver", "Focused" })
+            {
+                if (connection.IsReadOnly) { connection.Resources["TextControlBackground" + state] = UiColors.Surface; connection.Resources["TextControlForeground" + state] = UiColors.Muted; }
+                else { connection.Resources.Remove("TextControlBackground" + state); connection.Resources.Remove("TextControlForeground" + state); }
+            }
+            // No caret in the closed string (its focus came by the pencil inside it: Linux check 4 of step 3b); selecting and Ctrl+C stay.
+            if (connection.IsReadOnly) connection.CaretBrush = Brushes.Transparent; else connection.ClearValue(TextBox.CaretBrushProperty);
+        }
         AutomationProperties.SetName(connection, "Строка соединения");
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiColors.Error };
+        // The notices (grey): what of a string was not taken, a string made again. Apart from the messages (red: refusals and failures), so a
+        // page change or a run, which clear the message, do not lose them (Grok audit of step 3b, P2 and P3).
+        var hint = new TextBlock();
+        // A paste refused for its line break (Linux check 3 of step 3b, Н1): the field stays open with its text and the reason stands until
+        // that text is changed (typed, a one-line paste) or the place is; meanwhile leaving the field (to «Подробнее…» too) applies
+        // nothing, and Enter, a way or «Создать» say the reason again and do not start. So what stood in the field before the refused
+        // paste is never taken silently.
+        // Kept apart from the message: a page change, a load option or a template choice clear the message, never this reason (Codex
+        // recheck 3 of step 3b); the bottom line shows it after the message.
+        var refusedPaste = new TextBlock();
 
         // The fields show the state; their own writes are not taken for the user's edits. TextChanged comes asynchronously, after the
         // write (Avalonia 12 docs; a flag set around the write does not hold then), so a text equal to the state is not an edit.
         void Show()
         {
             if (location.Text != state.Location) location.Text = state.Location;
-            connection.Text = state.Text; connection.IsReadOnly = !state.Editable;
+            connection.Text = state.Text; connection.IsReadOnly = !state.Editable; ConnectionFace();
+            // A closed string keeps no selection: grey text on the selection colour could not be read (Linux check 2 of step 3b, Н2).
+            if (connection.IsReadOnly) connection.ClearSelection();
+            // A closed field has no refused paste left (applied, pasted by «Вставить», made again from the place).
+            if (!state.Editable) refusedPaste.Text = "";
         }
-        const string remade = "Строка соединения сформирована заново по полю «Сервер и имя базы в кластере».";
+        // Nor after the focus comes to it or to the pencil and «Вставить» inside it (Tab): the text box selects all on a focus by Tab and
+        // the buttons' GotFocus bubbles to it (Linux check 3, Н2). Cleared after that selection; a selection by the mouse stays possible.
+        connection.GotFocus += (_, _) =>
+        { if (connection.IsReadOnly) Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (connection.IsReadOnly) connection.ClearSelection(); }); };
+        var remade = onServer ? "Строка соединения сформирована заново по полю «Сервер и имя базы в кластере»."
+            : "Строка соединения сформирована заново по полю «Размещение информационной базы».";
         location.TextChanged += (_, _) =>
         {
             if ((location.Text ?? "") == state.Location) return;
             var dropped = state.SetLocation(location.Text ?? "");
+            refusedPaste.Text = "";
             Show();
-            // The notice of a dropped string stays while the place is typed; other messages go.
-            if (dropped) message.Text = remade; else if (message.Text != remade) message.Text = "";
+            // The notice of a dropped string stays while the place is typed; other messages and notices go.
+            message.Text = "";
+            if (dropped) hint.Text = remade; else if (hint.Text != remade) hint.Text = "";
         };
-        connection.TextChanged += (_, _) => { if ((connection.Text ?? "") != state.Text) state.EditText(connection.Text ?? ""); };
+        connection.TextChanged += (_, _) =>
+        {
+            if ((connection.Text ?? "") == state.Text) return;
+            // The changed text ends a refused paste and its reason.
+            if (refusedPaste.Text is { Length: > 0 } && message.Text == refusedPaste.Text) message.Text = "";
+            refusedPaste.Text = ""; state.EditText(connection.Text ?? "");
+        };
         state.SetLocation(location.Text ?? ""); Show();
 
-        // As the original: the caption above the field and «…» inside it, the version to the right in the same row.
-        Button Small(string icon, string name, Action action)
+        // The buttons inside the connection string, as the original's: flat icons with its hints (the accessible names are ours).
+        Button Small(string icon, string name, string tip, Action action)
         {
-            var button = new Button { Content = icon.Length > 0 ? UiIcons.Create(icon, typography.DialogSize) : new TextBlock { Text = "…", FontWeight = FontWeight.Bold },
-                Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(5, 1), VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(button, name); ToolTip.SetTip(button, name); button.Click += (_, _) => action(); return button;
+            var button = new Button { VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(button, name);
+            DialogLayout.Icon(button, icon, tip, typography.DialogSize, flat: true);
+            button.Click += (_, _) => action(); return button;
         }
+        // As the original: the caption above the field, the folder and «…» inside it (the one path field of the dialogs, step 3a), the
+        // version to the right in the same row.
         if (!onServer)
-            location.InnerRightContent = Small("", "Выбрать каталог…", async () =>
+            DialogLayout.PathBox(location, "folder", typography.DialogIconSize, "Выбрать каталог…", async () =>
             {
                 try
                 {
@@ -144,13 +192,45 @@ internal static class NewBaseWindow
         var placeRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 10 };
         placeRow.Children.Add(Above(onServer ? "Сервер и имя базы в кластере:" : "Размещение информационной базы:", location));
         var versionColumn = Above("Версия:", version); Grid.SetColumn(versionColumn, 1); placeRow.Children.Add(versionColumn);
-        var stringRow = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 4 };
-        var edit = Small("pencil", "Изменить строку соединения", () => { state.BeginEdit(); connection.IsReadOnly = !state.Editable; connection.Focus(); });
-        edit.IsVisible = onServer; stringRow.Children.Add(edit);
-        Grid.SetColumn(connection, 1); stringRow.Children.Add(connection);
+        var edit = Small("pencil", "Изменить строку соединения", "Редактировать строку",
+            () => { state.BeginEdit(); connection.IsReadOnly = !state.Editable; ConnectionFace(); connection.Focus(); });
+        // The pencil for a file base too, as the original (decision of the user 14.11.2026).
+        connection.InnerLeftContent = edit;
+        // A file base: the open string is done with when the field is left, Enter is pressed or any way or «Создать» starts (a button
+        // invoked without taking the focus too) — its folder goes into the place and the string is made from it again; the parameters
+        // not taken are a notice that stays. A string that names no file base stays as typed with the reason, and the way does not start.
+        bool ApplyString()
+        {
+            if (onServer || !state.Editable) return true;
+            if (refusedPaste.Text is { Length: > 0 } refused) { message.Text = refused; return false; }
+            try { var notice = state.Apply(); Show(); message.Text = ""; hint.Text = notice ?? ""; return true; }
+            catch (ArgumentException ex) { message.Text = ex.Message; return false; }
+        }
+        // Only the field's own loss of the focus: LostFocus bubbles from the pencil inside it too, and the pencil, focused by its click and
+        // handing the focus to the field, would close the string it has just opened.
+        connection.LostFocus += (_, e) => { if (ReferenceEquals(e.Source, connection)) ApplyString(); };
+        connection.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter && !onServer && state.Editable) { ApplyString(); e.Handled = true; } };
+        // The open field is one line: a pasted text with a line break was cut to its first line without a word (Linux check 2, Н1). The
+        // paste is read here: such a text is refused with the reason, any other goes in as typed (one input, the selection replaced).
+        connection.PastingFromClipboard += async (_, e) =>
+        {
+            e.Handled = true;
+            try
+            {
+                if (TopLevel.GetTopLevel(dialog)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync() is not { Length: > 0 } pasted) return;
+                var text = pasted.TrimEnd('\r', '\n');
+                if (text.Any(char.IsControl))
+                {
+                    refusedPaste.Text = "Строка соединения не должна содержать переносы строк: вставьте одну строку или исправьте строку в поле.";
+                    message.Text = refusedPaste.Text; return;
+                }
+                connection.RaiseEvent(new Avalonia.Input.TextInputEventArgs { RoutedEvent = Avalonia.Input.InputElement.TextInputEvent, Source = connection, Text = text });
+            }
+            catch (Exception ex) { message.Text = LegacyImport.ErrorMessage(ex); }
+        };
         // As the original: «Вставить» takes a connection string from the clipboard into the place (the string itself stays selectable for
         // Ctrl+C). A server string with other parameters (the DBMS, the database…) is kept whole as an edited string, as after the pencil.
-        var paste = Small("paste", "Вставить строку соединения", async () =>
+        var paste = Small("paste", "Вставить строку соединения", "Вставить из буфера обмена", async () =>
         {
             PastedConnection pasted;
             try
@@ -161,39 +241,45 @@ internal static class NewBaseWindow
             catch (ArgumentException ex) { message.Text = ex.Message; return; }
             catch (Exception ex) { message.Text = LegacyImport.ErrorMessage(ex); return; }
             state.Paste(pasted); Show();
-            message.Text = pasted.Notice ?? "";
+            message.Text = ""; hint.Text = pasted.Notice ?? "";
         });
-        Grid.SetColumn(paste, 2); stringRow.Children.Add(paste);
+        connection.InnerRightContent = paste;
         var top = new StackPanel { Spacing = 8 };
         top.Children.Add(heading);
         top.Children.Add(placeRow);
-        top.Children.Add(stringRow);
+        top.Children.Add(connection);
 
         // ---- the pages
         var content = new ContentControl();
-        var ways = new StackPanel { Spacing = 8 };
+        var ways = new StackPanel { Spacing = 10 };
         var templatePage = new StackPanel { Spacing = 8 };
         var loadPage = new StackPanel { Spacing = 8 };
 
         // A button with an icon before its caption; its accessible name is the caption.
-        StackPanel Face(string icon, string text)
+        // A grid, not a horizontal panel: the caption wraps to the button's width (a way was cut at font 22 in the smallest window).
+        Grid Face(string icon, string text)
         {
-            var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            face.Children.Add(UiIcons.Create(icon, typography.DialogSize + 2)); face.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            var face = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 8 };
+            var glyph = UiIcons.Create(icon, typography.DialogSize + 2); glyph.VerticalAlignment = VerticalAlignment.Center;
+            var caption = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(caption, 1); face.Children.Add(glyph); face.Children.Add(caption);
             return face;
         }
-        // The four ways of the original: large buttons with an arrow, in a frame.
+        // The four ways of the original: large buttons with an arrow (475×43, 16 px at a text of 11), in the frame of the pages.
         Button Way(string text, Action action)
         {
-            var b = SettingsWindow.Command(text, action); b.Content = Face("way", text); b.FontSize = typography.DialogSize + 1;
+            var b = SettingsWindow.Command(text, action); b.Content = Face("way", text); b.FontSize = Math.Round(typography.DialogSize * 4 / 3);
             b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(0);
-            b.Padding = new Thickness(16, 9); return b;
+            b.MinHeight = Math.Round(typography.ControlHeight * 2); b.Padding = new Thickness(16, 4); return b;
         }
 
         // Template page: the installed templates as vendor → solution → version.
         var tree = new TreeView { Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), MinHeight = 170 };
         AutomationProperties.SetName(tree, "Установленные шаблоны");
-        var templateNote = new TextBlock { Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap };
+        // The rows and the selection of the dialogs' trees (step 3a: the group choice).
+        DialogLayout.CompactTree(tree, typography); DialogLayout.YellowSelection(tree);
+        // The folders of the templates under the tree, as the original's lbTemplatePath: a grey note.
+        var templateNote = DialogLayout.Note("", typography.DialogSize);
         var templates = Array.Empty<InfobaseTemplate>() as IReadOnlyList<InfobaseTemplate>;
         void ShowTemplates(TemplateScan scan)
         {
@@ -229,11 +315,11 @@ internal static class NewBaseWindow
         var loadDump = new RadioButton { Content = DialogLayout.Label("Загрузить информационную базу (*.dt)"), GroupName = "new-base-load", IsChecked = true };
         var loadConfiguration = new RadioButton { Content = DialogLayout.Label("Загрузить конфигурацию (*.cf)"), GroupName = "new-base-load" };
         var loadNothing = new RadioButton { Content = DialogLayout.Label("Создать пустую информационную базу и ничего не загружать"), GroupName = "new-base-load" };
+        // As the original's edtFileDt and edtFileCf: the file icon and «…» inside the field (the one path field of the dialogs, step 3a).
         Control Pick(TextBox box, string title, string pattern)
         {
-            var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Margin = new Thickness(24, 0, 0, 0) };
-            row.Children.Add(box);
-            var button = SettingsWindow.Command("Выбрать…", async () =>
+            box.Margin = new Thickness(24, 0, 0, 0);
+            return DialogLayout.PathBox(box, "file", typography.DialogIconSize, "Выбрать файл…", async () =>
             {
                 try
                 {
@@ -243,14 +329,27 @@ internal static class NewBaseWindow
                 }
                 catch (Exception ex) { message.Text = LegacyImport.ErrorMessage(ex); }
             });
-            button.Margin = new Thickness(0); Grid.SetColumn(button, 1); row.Children.Add(button); return row;
         }
         loadPage.Children.Add(loadDump); loadPage.Children.Add(Pick(dumpBox, "Выгрузка данных (*.dt)", "*.dt"));
         loadPage.Children.Add(loadConfiguration); loadPage.Children.Add(Pick(configurationBox, "Выгрузка конфигурации (*.cf)", "*.cf"));
         loadPage.Children.Add(loadNothing);
         loadDump.IsCheckedChanged += (_, _) => message.Text = ""; loadConfiguration.IsCheckedChanged += (_, _) => message.Text = ""; loadNothing.IsCheckedChanged += (_, _) => message.Text = "";
 
-        var status = new TextBlock { Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap };
+        // The run's progress, the message and the notice are kept apart (a failure clears the progress and keeps the message); the bottom
+        // bar shows one line of them: the message (red: a refusal or a failure) when there is one, else the progress, else the notice (grey).
+        var status = new TextBlock();
+        var line = new TextBlock { Foreground = UiColors.Muted };
+        void ShowLine()
+        {
+            var shown = message.Text is { Length: > 0 } ? message.Text : refusedPaste.Text;
+            var failed = shown is { Length: > 0 };
+            line.Text = failed ? shown : status.Text is { Length: > 0 } progress ? progress : hint.Text;
+            line.Foreground = failed ? UiColors.Error : UiColors.Muted;
+        }
+        hint.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) ShowLine(); };
+        refusedPaste.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) ShowLine(); };
+        message.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) ShowLine(); };
+        status.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) ShowLine(); };
         var create = SettingsWindow.Command("Создать", () => { });
         var cancel = SettingsWindow.Command("Отмена", () => { });
         cancel.IsCancel = true; create.IsDefault = true; create.FontWeight = FontWeight.Bold; create.Content = Face("way", "Создать");
@@ -259,12 +358,13 @@ internal static class NewBaseWindow
         // As the original, «Создать» waits for a template to be chosen on the template page.
         void UpdateCreate() => create.IsEnabled = !running && (page != Page.Template || (tree.SelectedItem as TreeViewItem)?.Tag is InfobaseTemplate);
         tree.SelectionChanged += (_, _) => { UpdateCreate(); message.Text = ""; };
-        var waysFrame = new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Padding = new Thickness(14, 12), Child = ways };
+        // The frame of the original's page control around every page (its tabs are hidden).
+        var pagesFrame = new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Padding = new Thickness(14, 12), Child = content };
         // The message of a failed run stays when the controls come back (keepMessage); a page change clears it.
         void ShowPage(Page next, bool keepMessage = false)
         {
             page = next; if (!keepMessage) message.Text = "";
-            content.Content = next switch { Page.Template => templatePage, Page.Load => loadPage, _ => waysFrame };
+            content.Content = next switch { Page.Template => templatePage, Page.Load => loadPage, _ => ways };
             create.IsVisible = next != Page.Ways;
             SetCancel(next == Page.Ways ? "Отмена" : "Назад");
             UpdateCreate();
@@ -283,7 +383,9 @@ internal static class NewBaseWindow
         NewBaseRequest? Request(NewBaseSource source, string file)
         {
             if (ClientOf() is not { } client) return null;
-            var (place, connectionString) = state.ForRequest();
+            string place, connectionString;
+            try { (place, connectionString) = state.ForRequest(); }
+            catch (ArgumentException ex) { message.Text = ex.Message; return null; }
             return new NewBaseRequest { Client = client, Kind = kind, Source = source, SourceFile = file, Location = place, ConnectionString = connectionString };
         }
         string NameOf(NewBaseRequest request)
@@ -310,7 +412,7 @@ internal static class NewBaseWindow
                 if (result.Success)
                 {
                     var entry = InfobaseCreation.ToEntry(request, NameOf(request), group, version.SelectedItem as string ?? family);
-                    running = false; dialog.Close(new NewBaseResult(entry, true)); return;
+                    running = false; dialog.Close(new NewBaseResult(entry, true, state.Notice)); return;
                 }
                 message.Text = result.Message; status.Text = "";
             }
@@ -324,7 +426,7 @@ internal static class NewBaseWindow
         }
         async void Create()
         {
-            if (running) return;
+            if (running || !ApplyString()) return;
             switch (page)
             {
                 case Page.Template:
@@ -348,19 +450,20 @@ internal static class NewBaseWindow
         // 1. connect an existing base: no creation; the properties window finishes it
         ways.Children.Add(Way("1. Подключить существующую информационную базу", () =>
         {
+            if (!ApplyString()) return;
             string text;
             try { text = state.ConnectTarget(); }
             catch (ArgumentException ex) { message.Text = ex.Message; return; }
             if (onServer && text.IndexOf('\\') is var split && (split <= 0 || split == text.Length - 1)) { message.Text = "Укажите сервер и имя базы в кластере: сервер\\имя."; return; }
             if (text.Length == 0) { message.Text = "Укажите размещение информационной базы."; return; }
-            dialog.Close(new NewBaseResult(new BaseEntry { Name = "", Group = group, Kind = kind, Location = text, PlatformVersion = version.SelectedItem as string ?? family }, false));
+            dialog.Close(new NewBaseResult(new BaseEntry { Name = "", Group = group, Kind = kind, Location = text, PlatformVersion = version.SelectedItem as string ?? family }, false, state.Notice));
         }));
         // 2. an empty one
-        ways.Children.Add(Way("2. Создать пустую информационную базу", async () => { if (!running && Request(NewBaseSource.Empty, "") is { } r) await Make(r); }));
+        ways.Children.Add(Way("2. Создать пустую информационную базу", async () => { if (!running && ApplyString() && Request(NewBaseSource.Empty, "") is { } r) await Make(r); }));
         // 3. from a template
         ways.Children.Add(Way("3. Создать информационную базу из шаблона", async () =>
         {
-            if (running) return;
+            if (running || !ApplyString()) return;
             // The search is read-only and bounded, but a slow folder must not freeze the window: it runs apart and can be interrupted.
             running = true; message.Text = ""; status.Text = "Поиск установленных шаблонов…";
             content.IsEnabled = top.IsEnabled = create.IsEnabled = false; SetCancel("Прервать");
@@ -380,18 +483,19 @@ internal static class NewBaseWindow
             ShowPage(Page.Template);
         }));
         // 4. create and load
-        ways.Children.Add(Way("4. Создать и загрузить информационную базу", () => ShowPage(Page.Load)));
+        ways.Children.Add(Way("4. Создать и загрузить информационную базу", () => { if (ApplyString()) ShowPage(Page.Load); }));
 
-        var buttons = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
-        buttons.Children.Add(cancel); Grid.SetColumn(create, 2); buttons.Children.Add(create);
         var body = new StackPanel { Spacing = 10 };
-        body.Children.Add(top); body.Children.Add(content);
-        var footer = new StackPanel { Spacing = 4 };
-        footer.Children.Add(status); footer.Children.Add(message);
-        body.Children.Add(footer);
-        // The frame cannot take a Grid of buttons as a Panel of buttons only; it takes any Panel.
-        dialog.Content = DialogLayout.Frame(body, buttons);
+        body.Children.Add(top); body.Children.Add(pagesFrame);
+        // As the original: «Отмена» at the left, «Создать» at the right, no line over them; the message line between them (the bottom bar
+        // of the base properties, one line with «Подробнее…») in place of the original's status bar under the buttons.
+        var footer = DialogLayout.Footer(dialog, line, cancel, create, () => typography);
+        dialog.Content = DialogLayout.Frame(body, footer, line: false);
+        foreach (var button in new[] { cancel, create }) button.MinWidth = Math.Round(typography.DialogSize * 8);
         typography.ApplyDialog(dialog);
+        // The least size grows with the dialog font, as the base properties' (step 3a).
+        var scale = UiTypography.DialogScale(typography.DialogSize);
+        dialog.MinWidth = Math.Round(460 * scale); dialog.MinHeight = Math.Max(Math.Round(380 * scale), Math.Round(typography.ControlHeight * 12));
         ShowPage(Page.Ways);
         dialog.Closing += (_, e) => { if (running) { e.Cancel = true; cancelRun?.Cancel(); } };
         dialog.Opened += (_, _) => location.Focus();

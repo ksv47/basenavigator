@@ -423,6 +423,24 @@ public static class LaunchAuthentication
             throw new ArgumentException("Порт прокси-сервера — число от 1 до 65535.");
     }
 
+    /// <summary>The most digits of a proxy port field (65535).</summary>
+    public const int PortLength = 5;
+
+    /// <summary>What of a typed or pasted <paramref name="input"/> goes into the port field (decision of the user 12.11.2026; the
+    /// original's edtProxyPort takes anything): its digits 0–9 only, as many as the field has room for beside the text kept outside the
+    /// selection. Nothing when the input has no digits or the field is full. The text already in the field (as the list has it) is never
+    /// changed here; the range stays the check of <see cref="CheckProxy"/>.</summary>
+    public static string PortInput(string? text, int selectionStart, int selectionEnd, string? input)
+    {
+        var length = text?.Length ?? 0;
+        var start = Math.Clamp(Math.Min(selectionStart, selectionEnd), 0, length);
+        var end = Math.Clamp(Math.Max(selectionStart, selectionEnd), 0, length);
+        var room = PortLength - (length - (end - start));
+        if (room <= 0 || string.IsNullOrEmpty(input)) return "";
+        var digits = new string(input.Where(char.IsAsciiDigit).ToArray());
+        return digits.Length > room ? digits[..room] : digits;
+    }
+
     /// <summary>The same key on the page and in the additional parameters: 1C would take one of the two, the user would not
     /// know which. Refused with the name of the key.</summary>
     public static void CheckConflicts(IReadOnlyList<string> added, IReadOnlyList<string> parameters)

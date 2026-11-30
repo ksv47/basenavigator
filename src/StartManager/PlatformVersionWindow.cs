@@ -15,8 +15,9 @@ namespace StartManager;
 /// and builds, «Все / x32 / x64», sorting of the releases and builds, the client of the chosen build below the tree.</summary>
 internal static class PlatformVersionWindow
 {
+    /// <param name="family">The branch (8.2) whose rule is chosen: only its versions are shown; null: every family.</param>
     public static async Task<PlatformVersionChoice?> Show(Window owner, UiTypography typography, string version, PlatformArchitecture architecture,
-        IEnumerable<string> executables)
+        IEnumerable<string> executables, string? family = null)
     {
         var windows = OperatingSystem.IsWindows();
         var dialog = new Window { Title = "Выбор версии платформы", Width = 320, Height = 440, MinWidth = 270, MinHeight = 260,
@@ -83,7 +84,7 @@ internal static class PlatformVersionWindow
         void Rebuild()
         {
             if (installations is null) return;
-            var nodes = PlatformVersions.Build(installations, filter, descending, windows, PlatformCatalog.NativeArchitecture);
+            var nodes = PlatformVersions.Build(installations, filter, descending, windows, PlatformCatalog.NativeArchitecture, family);
             // The first time the version of the base; later the row chosen here, of the other bitness if this one is hidden.
             var path = focused is { } was ? PlatformVersions.Find(nodes, was.Version, was.Architecture) : PlatformVersions.Find(nodes, version, architecture);
             headers.Clear();
@@ -91,6 +92,15 @@ internal static class PlatformVersionWindow
             tree.ItemsSource = items;
             tree.SelectedItem = Items(items).FirstOrDefault(x => ReferenceEquals(x.Tag, path.LastOrDefault()));
             foreach (var text in headers) text.TextWrapping = TextWrapping.NoWrap;
+            // A branch without its versions: an empty tree and where to add a folder (issue #2).
+            if (family is not null && nodes.Count == 0)
+            {
+                info.Foreground = UiColors.Muted; info.TextWrapping = TextWrapping.Wrap; info.TextTrimming = TextTrimming.None;
+                info.Text = filter == PlatformBitFilter.All
+                    ? $"Версии {family} не найдены. Каталог платформы можно добавить в «Платформа 1С» → «Пути поиска платформы»."
+                    : $"Версии {family} этой разрядности не найдены.";
+                ToolTip.SetTip(info, info.Text);
+            }
         }
         tree.SelectionChanged += (_, _) =>
         {
@@ -143,7 +153,7 @@ internal static class PlatformVersionWindow
                 var scan = await Task.Run(() => PlatformCatalog.Scan(executables: executables));
                 installations = scan.Installations;
                 Rebuild();
-                if (scan.Installations.Count == 0) info.Text = "Установленные версии не найдены.";
+                if (scan.Installations.Count == 0 && family is null) info.Text = "Установленные версии не найдены.";
                 (tree.SelectedItem as TreeViewItem)?.BringIntoView();
             }
             catch (Exception ex) { installations = []; Rebuild(); info.Foreground = UiColors.Error; info.Text = "Поиск не выполнен: " + LegacyImport.ErrorMessage(ex); }

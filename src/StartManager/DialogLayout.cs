@@ -36,9 +36,10 @@ internal static class DialogLayout
 
     /// <summary>«…» inside a field (TextBox.InnerRightContent), as the buttoned edits of the original: a flat button that opens
     /// a choice for the field. <paramref name="name"/> is its tooltip and accessible name.</summary>
-    public static Button Ellipsis(string name, Func<Task> action)
+    /// <param name="glyph">The sign of the button: «…», or «×» for the clearing button of the original's edits (edtParams).</param>
+    public static Button Ellipsis(string name, Func<Task> action, string glyph = "…")
     {
-        var button = new Button { Content = new TextBlock { Text = "…", FontWeight = FontWeight.Bold }, Background = Brushes.Transparent,
+        var button = new Button { Content = new TextBlock { Text = glyph, FontWeight = FontWeight.Bold }, Background = Brushes.Transparent,
             BorderThickness = new Thickness(0), Padding = new Thickness(5, 1), MinHeight = 0, VerticalAlignment = VerticalAlignment.Center };
         Avalonia.Automation.AutomationProperties.SetName(button, name); ToolTip.SetTip(button, name);
         button.Click += async (_, _) => await action();
@@ -134,7 +135,7 @@ internal static class DialogLayout
 
     /// <summary>The wheel over a closed choice never changes its value; it scrolls the page around it, as over any other field
     /// (Linux 4, Н1: scrolling a long page, the focused «Использование Proxy» passed under the pointer and silently switched its
-    /// mode). Avalonia 12.1.2 changes the value in OnPointerWheelChanged, reached by the bubbling event: ComboBox when focused
+    /// mode). Avalonia 12.1.2–12.1.6 changes the value in OnPointerWheelChanged, reached by the bubbling event: ComboBox when focused
     /// (SelectNext/SelectPrevious), the ButtonSpinner of NumericUpDown when its text is focused, CalendarDatePicker always (a day
     /// back or forth). Registered once for every window: the tunnelling event is marked handled at the control, so neither the
     /// control nor its parts see it, and a copy is raised from the control's parent, where the page's ScrollViewer (its
@@ -150,7 +151,7 @@ internal static class DialogLayout
     }
 
     /// <summary>Escape while a popup is open closes only the popup, never its window (Linux 5, Н1: Escape in the open calendar of
-    /// «Начало» on «Блокировка» closed the whole properties dialog and lost its edits). Avalonia 12.1.2: CalendarDatePicker's
+    /// «Начало» on «Блокировка» closed the whole properties dialog and lost its edits). Avalonia 12.1.2–12.1.6: CalendarDatePicker's
     /// Calendar_KeyDown closes the calendar on Escape but leaves the key unhandled; the key bubbles from the popup through the Popup
     /// (PopupRoot.InteractiveParent) up to the window, where Button.RootCancelKeyDown of the IsCancel button («Закрыть», «Отмена»)
     /// clicks it. ComboBox, menus and flyouts mark the key handled themselves. Registered once for every window, for an unhandled
@@ -482,7 +483,9 @@ internal static class DialogLayout
             var width = text.Length == 0 ? 0 : new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
                 new Typeface(message.FontFamily, message.FontStyle, message.FontWeight), message.FontSize, Brushes.Black).Width;
             var room = messages.Bounds.Width - (details.IsVisible ? details.Bounds.Width + 6 : 0);
-            var cut = text.Length > 0 && (whole?.Invoke(text) is not null || room > 0 && width > room + 0.5);
+            // A message of several lines shows only its first one: it is shortened too, «Подробнее…» shows all (Codex audit 3v, P2).
+            var lines = text.IndexOfAny(['\r', '\n', '\u2028', '\u2029']) >= 0;
+            var cut = text.Length > 0 && (whole?.Invoke(text) is not null || lines || room > 0 && width > room + 0.5);
             if (details.IsVisible != cut) details.IsVisible = cut;
             ToolTip.SetTip(message, cut ? Whole(text) : null);
         }
@@ -545,6 +548,15 @@ internal static class DialogLayout
         return box;
     }
 
+    /// <summary>A flat button, as the original's speed buttons: no face and no border until the pointer is over it, also when disabled.</summary>
+    public static Button Flat(Button button)
+    {
+        button.Background = Brushes.Transparent; button.BorderThickness = new Thickness(0);
+        button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
+        button.Resources["ButtonBorderBrushDisabled"] = Brushes.Transparent;
+        return button;
+    }
+
     /// <summary>An icon in place of the text of a command button, as the original's square list buttons (flat: its tool bars).
     /// The tip names the command and is its accessible name; a disabled button shows its icon faded.</summary>
     public static Button Icon(Button button, string icon, string tip, double size, bool flat = false)
@@ -552,13 +564,12 @@ internal static class DialogLayout
         var glyph = UiIcons.Create(icon, size);
         button.Content = glyph; button.MinWidth = 0; button.MinHeight = 0;
         button.Padding = new Thickness(Math.Round(Math.Max(3, size / 4)));
-        if (flat) { button.Background = Brushes.Transparent; button.BorderThickness = new Thickness(0); }
+        if (flat) Flat(button);
         // A command keeps the accessible name of its caption («Удалить»); the tip may say more («Удалить сценарий · Del»).
         ToolTip.SetTip(button, tip); ToolTip.SetShowOnDisabled(button, true);
         if (string.IsNullOrEmpty(Avalonia.Automation.AutomationProperties.GetName(button))) Avalonia.Automation.AutomationProperties.SetName(button, tip);
         // A disabled icon stays recognisable: its glyph faded on the usual face, not an empty grey square (Linux check 11.11).
-        button.Resources["ButtonBackgroundDisabled"] = flat ? Brushes.Transparent : UiColors.Button;
-        button.Resources["ButtonBorderBrushDisabled"] = flat ? Brushes.Transparent : UiColors.Line;
+        if (!flat) { button.Resources["ButtonBackgroundDisabled"] = UiColors.Button; button.Resources["ButtonBorderBrushDisabled"] = UiColors.Line; }
         void Fade() => glyph.Opacity = button.IsEffectivelyEnabled ? 1 : .45;
         button.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Input.InputElement.IsEffectivelyEnabledProperty) Fade(); };
         Fade();
@@ -680,7 +691,8 @@ internal static class DialogLayout
     /// <param name="line">The line over the buttons; a small dialog of the original without its Bevel (FormGroupProp) has none.</param>
     public static Grid Frame(Control body, Panel buttons, TextBlock? error = null, bool scrollBody = true, bool line = true)
     {
-        foreach (var button in buttons.Children.OfType<Button>()) button.MinWidth = 90;
+        // 90 at least; a window may ask for more (8 × the font), set before the frame is made.
+        foreach (var button in buttons.Children.OfType<Button>()) button.MinWidth = Math.Max(button.MinWidth, 90);
         var root = new Grid { Margin = new Thickness(12), RowDefinitions = new("*,Auto,Auto"), RowSpacing = 8 };
         root.Children.Add(scrollBody ? new ScrollViewer { Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } : body);
         if (error is not null)

@@ -107,8 +107,9 @@ public sealed class BackupPlan
 /// <param name="Warnings">What went wrong after the backup itself was made: a copy, the journal, the rotation.</param>
 /// <param name="Exists">The run refused because files of the backup are there and replacing them was not agreed.</param>
 /// <param name="LogPath">The log of 1C kept in the folder after a failure; null otherwise.</param>
+/// <param name="Cancelled">Stopped by the user and nothing is left to do: shown as information, not as an error (Linux check 3v, Н4).</param>
 public sealed record BackupResult(bool Success, string Message, string Log = "", IReadOnlyList<string>? Files = null, IReadOnlyList<string>? Warnings = null,
-    bool Exists = false, string? LogPath = null, BackupRecord? Record = null)
+    bool Exists = false, string? LogPath = null, BackupRecord? Record = null, bool Cancelled = false)
 {
     public IReadOnlyList<string> Files { get; init; } = Files ?? [];
     public IReadOnlyList<string> Warnings { get; init; } = Warnings ?? [];
@@ -289,7 +290,7 @@ public static class BackupRun
         if (scenario.Format == BackupFormat.Zip)
         {
             try { temporary = Archive(plan, progress, cancel); }
-            catch (OperationCanceledException) { return new(false, "Выгрузка отменена."); }
+            catch (OperationCanceledException) { return new(false, "Выгрузка отменена.", Cancelled: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return new(false, "Архивирование не выполнено: " + ex.Message); }
         }
         else
@@ -387,7 +388,7 @@ public static class BackupRun
         // The temporary name keeps the extension of the format: 1C is given a name it would make itself.
         var temporary = Path.Combine(plan.Folder, Path.GetFileNameWithoutExtension(plan.FileName) + Partial + Random() + extension);
         var title = request.Scenario.Format == BackupFormat.Dt ? "Выгрузка информационной базы" : "Выгрузка конфигурации";
-        if (cancel.IsCancellationRequested) return (default, new(false, "Выгрузка отменена."));
+        if (cancel.IsCancellationRequested) return (default, new(false, "Выгрузка отменена.", Cancelled: true));
         progress?.Invoke(new(title + "…"));
         // 1C writes its /Out log into a private temporary folder; only the text without the password and the access code is kept
         // next to the backups (the original's DumpLog_….txt). The access code is that of the lock right now (Codex audit, 19.10).
@@ -403,7 +404,8 @@ public static class BackupRun
             if (outcome.Ended) TryDelete(temporary);
             var left = outcome.Ended ? "" : $" Процесс 1С (PID {outcome.Pid}) не удалось остановить: завершите его вручную." +
                 (File.Exists(temporary) ? $" Незавершённый файл: {temporary}." : "");
-            return (default, new(false, With((outcome.Cancelled ? "Выгрузка отменена." : $"{title}: {refused}") + left), log));
+            // A cancel is clean when 1C has stopped; one it could not stop stays an error, the user has to end it.
+            return (default, new(false, With((outcome.Cancelled ? "Выгрузка отменена." : $"{title}: {refused}") + left), log, Cancelled: outcome.Cancelled && outcome.Ended));
         }
         if (outcome.Exit != 0 || !File.Exists(temporary) || new FileInfo(temporary).Length == 0)
         {

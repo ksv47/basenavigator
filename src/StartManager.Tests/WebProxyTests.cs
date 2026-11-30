@@ -157,6 +157,24 @@ public sealed class WebProxyTests : IDisposable
         Assert.Contains("Прокси", message, StringComparison.OrdinalIgnoreCase);
     }
 
+    // The port field takes digits only, five at most (decision of the user 12.11.2026): what of a typed or pasted text goes in.
+    [Theory]
+    [InlineData("", 0, 0, "q", "")] [InlineData("", 0, 0, "1", "1")] [InlineData("12", 2, 2, "a", "")] [InlineData("12", 2, 2, "-+(", "")]
+    [InlineData("1234", 4, 4, "5", "5")] [InlineData("12345", 5, 5, "6", "")] [InlineData("12345", 0, 0, "6", "")]
+    [InlineData("", 0, 0, "x80 80y", "8080")] [InlineData("", 0, 0, " 3128 ", "3128")] [InlineData("", 0, 0, "прокси", "")]
+    [InlineData("8080", 4, 4, "123456789", "1")] [InlineData("8080", 0, 4, "99999999", "99999")] [InlineData("8080", 4, 0, "65536", "65536")]
+    [InlineData("8080", 1, 3, "abc12345", "123")] [InlineData("", 0, 0, null, "")] [InlineData(null, 0, 0, "3128", "3128")]
+    [InlineData("8080", 0, 0, "٣١２", "")] [InlineData("8080", -3, 99, "7", "7")]
+    public void PortTakesDigitsUpToFive(string? text, int start, int end, string? input, string expected) =>
+        Assert.Equal(expected, LaunchAuthentication.PortInput(text, start, end, input));
+
+    // A port the list already has beyond five characters is not cut by the filter: nothing more goes in until it is shortened.
+    [Fact] public void LongerPortFromTheListTakesNothingMore()
+    {
+        Assert.Equal("", LaunchAuthentication.PortInput("3128 x", 6, 6, "1"));
+        Assert.Equal("1", LaunchAuthentication.PortInput("3128 x", 4, 6, "1"));
+    }
+
     // Not a web base: the keys of the list are kept but not passed; the configurator is refused anyway.
     [Fact] public void OtherKindsGetNoWebKeys()
     {

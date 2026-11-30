@@ -16,18 +16,22 @@ namespace StartManager;
 /// <summary>The message boxes and the parts the backup windows share: the original's white heading panel, a field with «…».</summary>
 internal static class BackupDialogs
 {
-    /// <summary>A message with «OK».</summary>
-    public static Task Inform(Window owner, UiTypography typography, string title, string text) => Message(owner, typography, title, text, false, false);
+    /// <summary>A message with «OK»; <paramref name="error"/> shows the error icon instead of the information one.</summary>
+    public static Task Inform(Window owner, UiTypography typography, string title, string text, bool error = false) =>
+        Message(owner, typography, title, text, error ? "error" : "info", false);
 
     /// <summary>A question with «Да» and «Нет»; <paramref name="safeDefault"/> makes «Нет» the default answer.</summary>
     public static Task<bool> Ask(Window owner, UiTypography typography, string title, string text, bool safeDefault = true) =>
-        Message(owner, typography, title, text, true, safeDefault);
+        Message(owner, typography, title, text, "question", safeDefault);
 
-    private static async Task<bool> Message(Window owner, UiTypography typography, string title, string text, bool question, bool safeDefault)
+    /// <summary>The one message box of the program, as the system ones of the original (step 3v): the icon of its kind on the left,
+    /// the text beside it, the buttons in the middle with no line over them; only «×» in its title.</summary>
+    private static async Task<bool> Message(Window owner, UiTypography typography, string title, string text, string kind, bool safeDefault)
     {
+        var question = kind == "question";
         var box = new Window { Title = title, Width = 480, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false };
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
+            ShowInTaskbar = false, CanMaximize = false, CanMinimize = false };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         Button first;
         if (question)
         {
@@ -41,10 +45,18 @@ internal static class BackupDialogs
             var ok = SettingsWindow.Command("OK", () => box.Close(false)); ok.IsDefault = ok.IsCancel = true;
             buttons.Children.Add(ok); first = ok;
         }
+        foreach (var button in buttons.Children.OfType<Button>()) { button.Margin = default; button.MinWidth = Math.Round(typography.DialogSize * 8); }
         // Long paths and logs are selectable and scroll inside the box.
-        var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(body, text.Length > 200 ? text[..200] : text);
-        box.Content = DialogLayout.Frame(body, buttons);
+        // The icon is 32 at the font 12 (the system size) and grows with the font; its kind is named for a screen reader.
+        // A drawing (and a ContentControl) has no automation element of its own: the icon stands in a Label, which has one, so a screen
+        // reader tells the kind (found by the live check).
+        var icon = new Label { Content = UiIcons.Create(kind, Math.Round(typography.DialogSize * 8 / 3)), Padding = default, VerticalAlignment = VerticalAlignment.Top };
+        AutomationProperties.SetName(icon, kind switch { "question" => "Вопрос", "error" => "Ошибка", _ => "Информация" });
+        var content = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12 };
+        content.Children.Add(icon); Grid.SetColumn(body, 1); content.Children.Add(body);
+        box.Content = DialogLayout.Frame(content, buttons, line: false);
         typography.ApplyDialog(box);
         box.CanResize = false;
         box.Opened += (_, _) => Dispatcher.UIThread.Post(() => first.Focus(), DispatcherPriority.Input);
@@ -52,10 +64,12 @@ internal static class BackupDialogs
     }
 
     /// <summary>The original's white panel above the fields: a title and, when given, a second line (the folder of the base).</summary>
-    public static Border Heading(string title, string detail, bool centered = false)
+    public static Border Heading(string title, string detail, double size, bool centered = false)
     {
         var panel = new StackPanel { Spacing = 3 };
-        var caption = new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = UiColors.Text,
+        // As the heading of the new base window (step 3b): bold, blue, about 4/3 of the dialog font (step 3v).
+        var caption = new TextBlock { Text = title, FontWeight = FontWeight.Bold, FontSize = Math.Round(size * 4 / 3), TextWrapping = TextWrapping.Wrap,
+            Foreground = UiColors.SectionText,
             TextAlignment = centered ? TextAlignment.Center : TextAlignment.Left, Classes = { "heading" } };
         panel.Children.Add(caption);
         if (detail.Length > 0)
@@ -125,80 +139,6 @@ internal static class BackupDialogs
         return password;
     }
 
-    /// <summary>«Пользователь:» and «Пароль:» side by side as in the original; one under the other when narrow or with a large font.</summary>
-    public static Control Pair(string firstCaption, Control first, string secondCaption, Control second)
-    {
-        var a = DialogLayout.Label(firstCaption); var b = DialogLayout.Label(secondCaption);
-        foreach (var x in new Control[] { a, b, first, second }) x.VerticalAlignment = VerticalAlignment.Center;
-        var row = new Grid { ColumnDefinitions = new("150,*,Auto,*"), RowDefinitions = new("Auto,Auto,Auto,Auto"), ColumnSpacing = 10 };
-        row.Children.Add(a); row.Children.Add(first); row.Children.Add(b); row.Children.Add(second);
-        row.SizeChanged += (_, _) =>
-        {
-            var stacked = row.Bounds.Width < 540 || row.GetValue(TextBlock.FontSizeProperty) > 18;
-            var wide = row.Bounds.Width >= 440 && row.GetValue(TextBlock.FontSizeProperty) <= 18;
-            if (!stacked)
-            {
-                row.ColumnDefinitions = new("150,*,Auto,*"); row.RowSpacing = 0; row.ColumnSpacing = 10;
-                Place(a, 0, 0); Place(first, 0, 1); Place(b, 0, 2); Place(second, 0, 3);
-            }
-            else if (wide)
-            {
-                // Two rows of caption and field, as DialogLayout.Field.
-                row.ColumnDefinitions = new("150,*"); row.RowSpacing = 6; row.ColumnSpacing = 10;
-                Place(a, 0, 0); Place(first, 0, 1); Place(b, 1, 0); Place(second, 1, 1);
-            }
-            else
-            {
-                row.ColumnDefinitions = new("*"); row.RowSpacing = 5; row.ColumnSpacing = 0;
-                Place(a, 0, 0); Place(first, 1, 0); Place(b, 2, 0); Place(second, 3, 0);
-            }
-        };
-        return row;
-        static void Place(Control control, int r, int c) { Grid.SetRow(control, r); Grid.SetColumn(control, c); }
-    }
-
-    /// <summary>Buttons on the left and on the right of the bottom row, as the original's panels; when they do not fit side by side
-    /// (a narrow window, a large font) the right ones go under the left ones, still on the right.</summary>
-    public static Panel SplitButtons(Control left, Control right)
-    {
-        var row = new SplitPanel();
-        row.Children.Add(left); row.Children.Add(right);
-        return row;
-    }
-
-    // The choice is made in the layout itself: a choice made after it (SizeChanged) left the second row clipped at large fonts.
-    private sealed class SplitPanel : Panel
-    {
-        private const double Gap = 8;
-
-        private bool Stacked(double width) => Children[0].DesiredSize.Width + Children[1].DesiredSize.Width + Gap > width;
-
-        protected override Size MeasureOverride(Size availableSize)
-        {
-            foreach (var child in Children) child.Measure(new Size(availableSize.Width, double.PositiveInfinity));
-            Size l = Children[0].DesiredSize, r = Children[1].DesiredSize;
-            return Stacked(availableSize.Width) ? new Size(Math.Max(l.Width, r.Width), l.Height + Gap + r.Height)
-                : new Size(l.Width + Gap + r.Width, Math.Max(l.Height, r.Height));
-        }
-
-        protected override Size ArrangeOverride(Size finalSize)
-        {
-            Size l = Children[0].DesiredSize, r = Children[1].DesiredSize;
-            if (Stacked(finalSize.Width))
-            {
-                Children[0].Arrange(new Rect(0, 0, Math.Min(l.Width, finalSize.Width), l.Height));
-                Children[1].Arrange(new Rect(Math.Max(0, finalSize.Width - r.Width), l.Height + Gap, Math.Min(r.Width, finalSize.Width), r.Height));
-            }
-            else
-            {
-                var height = Math.Max(l.Height, r.Height);
-                Children[0].Arrange(new Rect(0, (height - l.Height) / 2, l.Width, l.Height));
-                Children[1].Arrange(new Rect(finalSize.Width - r.Width, (height - r.Height) / 2, r.Width, r.Height));
-            }
-            return finalSize;
-        }
-    }
-
     /// <summary>The fields scroll; the line under them (the busy check, the warning of a load) stays in view at any font.</summary>
     public static Grid Pinned(Control fields, Control pinned)
     {
@@ -222,7 +162,7 @@ internal static class BackupProgressWindow
     public static async Task<T> Run<T>(Window owner, UiTypography typography, string title, Func<IProgress<BackupProgress>, CancellationToken, Task<T>> work)
     {
         var dialog = new Window { Title = title, Width = 480, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false };
+            ShowInTaskbar = false, CanMaximize = false, CanMinimize = false };
         var stage = new TextBlock { Text = "Подготовка…", TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetName(stage, "Ход выполнения");
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, IsIndeterminate = true, Height = 10, MinHeight = 10 };
@@ -230,7 +170,6 @@ internal static class BackupProgressWindow
         var amount = new TextBlock { Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap };
         using var source = new CancellationTokenSource();
         var done = false;
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         Button cancel = null!;
         void Cancel()
         {
@@ -238,10 +177,12 @@ internal static class BackupProgressWindow
             source.Cancel(); stage.Text = "Отмена… Дождитесь остановки операции."; cancel.IsEnabled = false;
         }
         cancel = SettingsWindow.Command("Отмена", Cancel); cancel.IsCancel = true;
-        buttons.Children.Add(cancel);
+        cancel.MinWidth = Math.Round(typography.DialogSize * 8); cancel.Margin = default;
         var body = new StackPanel { Spacing = 10 };
-        body.Children.Add(stage); body.Children.Add(bar); body.Children.Add(amount);
-        dialog.Content = DialogLayout.Frame(body, buttons);
+        body.Children.Add(bar); body.Children.Add(amount);
+        // The stage on one line left of «Отмена», as the bottom line of the new base window (step 3v); «Подробнее…» shows a long one.
+        var footer = DialogLayout.Footer(dialog, stage, new Panel(), cancel, () => typography);
+        dialog.Content = DialogLayout.Frame(body, footer, line: false);
         typography.ApplyDialog(dialog);
         dialog.CanResize = false;
         // Created on the UI thread: reports from the worker come back to it.
@@ -305,11 +246,14 @@ internal sealed class BackupExecuteWindow : Window
         Func<Window, BackupRequest, Task<bool>> execute, UiTypography typography)
     {
         this.entry = entry; this.set = set; this.generalFolder = generalFolder; this.execute = execute; this.typography = typography;
-        Title = Caption; Width = 620; Height = 470; MinWidth = 380; MinHeight = 340; WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false;
+        Title = Caption; Width = 540; Height = 400; MinWidth = 380; MinHeight = 340; WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false; CanMaximize = false; CanMinimize = false;
 
         choices = BackupScenarioEdit.Choices(set.Scenarios, null);
         scenarios = new ComboBox { ItemsSource = choices.Select(x => x.Text).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(scenarios, "Сценарий");
+        // The chosen scenario stands bold in the closed list, as the original's; the open list keeps the usual weight (step 3v).
+        scenarios.SelectionBoxItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((value, _) =>
+            new TextBlock { Text = value ?? "", FontWeight = FontWeight.Bold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
         ToolTip.SetTip(scenarios, "Список возможных сценариев резервного копирования");
         var initial = BackupForms.InitialChoice(set, entry);
         scenarios.SelectedIndex = Math.Max(0, choices.ToList().FindIndex(x => x.Id == initial));
@@ -320,9 +264,8 @@ internal sealed class BackupExecuteWindow : Window
 
         folder = BackupDialogs.Field("Выгрузить в каталог");
         ToolTip.SetTip(folder, "Каталог назначения, в который будут выгружены данные");
-        var glyph = UiIcons.Create("folder", typography.IconSize); glyph.Margin = new Thickness(6, 0, 0, 0); glyph.VerticalAlignment = VerticalAlignment.Center;
-        folder.InnerLeftContent = glyph;
-        folder.InnerRightContent = BackupDialogs.Inner(new TextBlock { Text = "…" }, "Выбрать каталог", async () =>
+        // The common path field (the base's properties, step 3a): a folder icon on the left, «…» inside on the right (step 3v).
+        DialogLayout.PathBox(folder, "folder", typography.DialogIconSize, "Выбрать каталог", async () =>
         {
             try
             {
@@ -353,38 +296,56 @@ internal sealed class BackupExecuteWindow : Window
         var stateFrame = new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Padding = new Thickness(11, 6), MinHeight = 40, Child = state };
 
         var fields = new StackPanel { Spacing = 10 };
-        fields.Children.Add(DialogLayout.Section("Сценарий резервирования", group));
+        // A group with a line under its caption, as the base's properties (step 3a), for the original's GroupBox (step 3v).
+        fields.Children.Add(DialogLayout.Group("Сценарий резервирования", group, typography.DialogSize, line: true));
         fields.Children.Add(DialogLayout.Field("Выгрузить в каталог:", folder));
         fields.Children.Add(DialogLayout.Field(ownName, fileName));
-        fields.Children.Add(BackupDialogs.Pair("Пользователь:", user, "Пароль:", password));
+        // «Пользователь: [ ] Пароль: [ ]» in two columns, as the base's properties (step 3a); one under the other when narrow.
+        user.SetValue(DialogLayout.LeastWidthProperty, Math.Round(typography.DialogSize * 8));
+        password.SetValue(DialogLayout.LeastWidthProperty, Math.Round(typography.DialogSize * 8));
+        fields.Children.Add(DialogLayout.Columns([DialogLayout.Field("Пользователь:", user)], [DialogLayout.Field("Пароль:", password)], Math.Round(typography.DialogSize * 16)));
+        // The button of def.usr inside the user field goes with its field: Columns orders the fields by their tab indexes, and without
+        // one of its own the button came after «Пароль», so Tab from it went back to the user field (ui-check-part4, step 3v).
+        if (user.InnerRightContent is Control lastUser) KeyboardNavigation.SetTabIndex(lastUser, 0);
+        // The captions in one column by the right edge, as the base's properties (step 3v).
+        fields.SetValue(DialogLayout.RightCaptionsProperty, true); DialogLayout.AlignCaptions(fields);
 
 
         // As the original: «Установить блокировку ИБ» on the left; «Закрыть», then «Выполнить» on the right.
         lockButton = SettingsWindow.Command("Установить блокировку ИБ", async () => await SetLock());
-        ToolTip.SetTip(lockButton, entry.Kind == ConnectionKind.File ? "Попробовать установить блокировку (файл 1Cv8.cdn на 60 минут)"
-            : "Блокировка файлом 1Cv8.cdn доступна только для файлового варианта информационной базы");
-        ToolTip.SetShowOnDisabled(lockButton, true);
-        lockButton.IsEnabled = entry.Kind == ConnectionKind.File;
+        ToolTip.SetTip(lockButton, "Попробовать установить блокировку (файл 1Cv8.cdn на 60 минут)");
+        // As the original: a server base has no 1Cv8.cdn — the button is hidden (user's decision of 15.11, step 3v).
+        lockButton.IsVisible = lockButton.IsEnabled = entry.Kind == ConnectionKind.File;
         var close = SettingsWindow.Command("Закрыть", () => Close()); close.IsCancel = true;
         ToolTip.SetTip(close, "Отказаться от выполнения сценария и закрыть форму");
         run = SettingsWindow.Command("Выполнить", async () => await Run()); run.IsDefault = true; run.FontWeight = FontWeight.Bold;
         ToolTip.SetTip(run, "Запустить сценарий");
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         right.Children.Add(close); right.Children.Add(run);
-        var buttons = BackupDialogs.SplitButtons(lockButton, right);
-        foreach (var button in new[] { lockButton, close, run }) button.MinWidth = 90;
+        // The message on one line between the lock and «Закрыть» (the bottom bar of the base's properties), no line over the buttons
+        // as the original (step 3v).
+        var buttons = DialogLayout.Footer(this, message, lockButton, right, () => typography);
+        foreach (var button in new[] { lockButton, close, run }) button.MinWidth = Math.Round(typography.DialogSize * 8);
+        // As the original: the lock and «Закрыть» are speed buttons, «Выполнить» the only usual one (step 3v).
+        DialogLayout.Flat(lockButton); DialogLayout.Flat(close);
         // The original's TabOrder: «Выполнить» (butExecute, TabOrder 0 of Panel1) is its only focusable button — «Закрыть» and the lock are
         // speed buttons. Here it comes first too, then «Закрыть», then the lock (Grok audit, part 4).
         KeyboardNavigation.SetTabIndex(right, 0); KeyboardNavigation.SetTabIndex(lockButton, 1);
         KeyboardNavigation.SetTabNavigation(right, KeyboardNavigationMode.Local);
         KeyboardNavigation.SetTabIndex(run, 0); KeyboardNavigation.SetTabIndex(close, 1);
 
-        var heading = BackupDialogs.Heading(entry.Name, entry.Location);
-        Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(BackupDialogs.Pinned(fields, stateFrame), buttons, message, scrollBody: false));
+        var heading = BackupDialogs.Heading(entry.Name, entry.Location, typography.DialogSize);
+        Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(BackupDialogs.Pinned(fields, stateFrame), buttons, scrollBody: false, line: false));
         scenarios.SelectionChanged += (_, _) => Refresh();
         typography.ApplyDialog(this);
         BackupDialogs.KeepSingleLines(this);
         MinWidth *= UiTypography.DialogScale(typography.DialogSize); MinHeight *= UiTypography.DialogScale(typography.DialogSize);
+        // The least window keeps the buttons in one row at any font (step 3v): each is its text with the padding (10 + border) and
+        // its margin of 6, or 8 × the font; the two gaps of the footer, the frame's margins and a little room. «Выполнить» is bold.
+        double ButtonWidth(string text, double bold = 1) =>
+            Math.Max(Math.Round(typography.DialogSize * 8), Math.Ceiling(UiTypography.Measure(text, typography.DialogFamily, typography.DialogSize).Width * bold) + 22) + 6;
+        var row = (lockButton.IsVisible ? ButtonWidth("Установить блокировку ИБ") + 8 : 0) + ButtonWidth("Закрыть") + ButtonWidth("Выполнить", 1.1) + 24 + 16;
+        MinWidth = Math.Max(MinWidth, Math.Ceiling(row));
         Refresh();
         // A close asked while the lock of the run is being removed is done right after it, once its result is recorded (KeptLock is
         // read by the main window when this window is gone; Codex re-check 11).
@@ -581,8 +542,8 @@ internal static class BackupListWindow
 
     public static async Task<BackupListChoice?> Show(Window owner, UiTypography typography, BaseEntry entry, BackupJournalStore journal, BackupJournal first)
     {
-        var dialog = new Window { Title = Caption, Width = 580, Height = 420, MinWidth = 380, MinHeight = 300,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        var dialog = new Window { Title = Caption, Width = 560, Height = 400, MinWidth = 380, MinHeight = 300,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, CanMaximize = false, CanMinimize = false };
         IReadOnlyList<BackupListGroup> groups = BackupList.Groups(first, entry.Id);
         var expanded = new HashSet<BackupFormat>(Enum.GetValues<BackupFormat>());
         var rows = new List<(BackupListGroup Group, BackupRecord? Record)>();
@@ -612,6 +573,8 @@ internal static class BackupListWindow
         list.Styles.Add(new Style(x => x.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(0)),
             new Setter(ListBoxItem.MinHeightProperty, 0d) } });
         AutomationProperties.SetName(list, "Выгрузки информационной базы");
+        // The selected row is yellow, as the main list and the scenarios of the settings (step 3v).
+        DialogLayout.YellowSelection(list);
         // The item itself carries the whole text (a group's title with its count, a record's time with its size): the cells of a row are
         // separate texts, and the title may be cut.
         var names = new List<string>();
@@ -634,12 +597,11 @@ internal static class BackupListWindow
         var delete = Tool("delete", "Удалить", "Удалить · Del");
         var collapse = Tool("collapse-all", "Свернуть", "Свернуть");
         var expand = Tool("expand-all", "Развернуть", "Развернуть");
+        // Flat icon buttons with tips, as the original's speed buttons; each keeps its command's name for the screen reader (step 3v).
         Button Tool(string icon, string name, string tip)
         {
-            var face = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-            face.Children.Add(UiIcons.Create(icon, typography.IconSize)); face.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
-            var button = SettingsWindow.Command(name, () => { }); button.Content = face; button.Margin = new Thickness(0);
-            ToolTip.SetTip(button, tip); return button;
+            var button = SettingsWindow.Command(name, () => { }); button.Margin = new Thickness(0);
+            return DialogLayout.Icon(button, icon, tip, typography.IconSize, flat: true);
         }
         var tools = new DockPanel();
         DockPanel.SetDock(delete, Dock.Left); tools.Children.Add(delete);
@@ -648,9 +610,7 @@ internal static class BackupListWindow
 
         var close = SettingsWindow.Command("Закрыть", () => dialog.Close(null)); close.IsCancel = true;
         var load = SettingsWindow.Command("Загрузить", () => { }); load.IsDefault = true; load.FontWeight = FontWeight.Bold;
-        var buttons = new DockPanel();
-        DockPanel.SetDock(close, Dock.Left); buttons.Children.Add(close);
-        load.HorizontalAlignment = HorizontalAlignment.Right; buttons.Children.Add(load);
+        foreach (var button in new[] { close, load }) button.MinWidth = Math.Round(typography.DialogSize * 8);
 
         (BackupListGroup Group, BackupRecord? Record)? Current() => list.SelectedIndex >= 0 && list.SelectedIndex < rows.Count ? rows[list.SelectedIndex] : null;
         void ShowRows(BackupFormat? keepGroup = null, Guid? keepRecord = null)
@@ -743,7 +703,7 @@ internal static class BackupListWindow
             {
                 // A file on a network share may answer slowly: the check is off the UI thread.
                 var source = await Task.Run(() => BackupList.Source(record));
-                if (source is null) { await BackupDialogs.Inform(dialog, typography, Caption, BackupList.NotFound + "\n" + BackupList.MainFile(record)); return; }
+                if (source is null) { await BackupDialogs.Inform(dialog, typography, Caption, BackupList.NotFound + "\n" + BackupList.MainFile(record), error: true); return; }
                 dialog.Close(new BackupListChoice(record, source));
             }
             // The choice of a copy is not to crash the window on a folder it could not read (Codex second recheck, part 4).
@@ -802,17 +762,23 @@ internal static class BackupListWindow
             if (current.Record is null) Toggle(current.Group.Format); else await Load();
         };
 
-        var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto,Auto"), RowSpacing = 6 };
+        var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 6 };
         body.Children.Add(tools);
         Grid.SetRow(headerFrame, 1); body.Children.Add(headerFrame);
         Grid.SetRow(list, 2); body.Children.Add(list);
         Grid.SetRow(link, 3); body.Children.Add(link);
-        Grid.SetRow(message, 4); body.Children.Add(message);
-        dialog.Content = BackupDialogs.WithHeading(BackupDialogs.Heading(entry.Name, entry.Location), DialogLayout.Frame(body, buttons, scrollBody: false));
+        // The message on one line between «Закрыть» and «Загрузить», as the bottom bar of the base's properties (step 3v).
+        var footer = DialogLayout.Footer(dialog, message, close, load, () => typography);
+        dialog.Content = BackupDialogs.WithHeading(BackupDialogs.Heading(entry.Name, entry.Location, typography.DialogSize), DialogLayout.Frame(body, footer, scrollBody: false));
         typography.ApplyDialog(dialog);
         BackupDialogs.KeepSingleLines(dialog);
         close.Margin = load.Margin = new Thickness(0);
         dialog.MinWidth *= UiTypography.DialogScale(typography.DialogSize); dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);
+        // The least window keeps about 6 rows of the list (step 3v): a text line with its margins for each row and the column header,
+        // the heading (two lines, the first 4/3), the tools, the link, the buttons, the frame and the spacing (an estimate).
+        var line = Math.Ceiling(UiTypography.Measure("Йру Ágj", typography.DialogFamily, typography.DialogSize).Height);
+        var heading = Math.Ceiling(line * 4 / 3) + line + 3 + 17;
+        dialog.MinHeight = Math.Max(dialog.MinHeight, Math.Ceiling(heading + 7 * (line + 6) + 2 + (typography.IconSize + 8) + line + (line + 10) + 12 + 24 + 4 * 6 + 12));
         ShowRows();
         foreach (var cell in cells) cell.TextWrapping = TextWrapping.NoWrap;
         dialog.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
@@ -820,6 +786,19 @@ internal static class BackupListWindow
             list.Focus();
             if (list.ContainerFromIndex(Math.Max(0, list.SelectedIndex)) is ListBoxItem item) item.Focus();
         }, DispatcherPriority.Input);
+        // The estimate above left five rows at font 22 (Codex audit 3v, P3): once laid out, the least height is measured — what the
+        // window takes besides the list, six rows as drawn, and the message line the footer puts above its buttons when the least
+        // window is too narrow for it beside them (DialogLayout.Footer: free room under 18 × the font).
+        dialog.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (list.ContainerFromIndex(0) is not Control firstRow || firstRow.Bounds.Height <= 0 || dialog.ClientSize.Height <= 0) return;
+            var others = dialog.ClientSize.Height - list.Bounds.Height;
+            var sixRows = 6 * firstRow.Bounds.Height + list.BorderThickness.Top + list.BorderThickness.Bottom;
+            bool Beside(double width) => width - 24 - close.Bounds.Width - load.Bounds.Width - 16 >= typography.DialogSize * 18;
+            var messageLine = Math.Max(Math.Ceiling(UiTypography.Measure("Йру", typography.DialogFamily, typography.DialogSize).Height), typography.ControlHeight) + 4;
+            var stacks = Beside(dialog.ClientSize.Width) && !Beside(dialog.MinWidth) ? messageLine : 0;
+            dialog.MinHeight = Math.Max(dialog.MinHeight, Math.Ceiling(others + sixRows + stacks));
+        }, DispatcherPriority.Loaded);
         return await dialog.ShowDialog<BackupListChoice?>(owner);
     }
 }
@@ -829,25 +808,27 @@ internal sealed record BackupLoadChoice(string File, string User, string Passwor
 
 /// <summary>
 /// The original's «Загрузка данных» (FormLoad.dfm, _Unit206.pas:16362-16700) for «Загрузить информационную базу из файла (*.dt)» and
-/// «Загрузить конфигурацию из файла (*.cf)»: the white panel with «Загрузка данных конфигурации (DT)» / «Загрузка структуры конфигурации
-/// (CF)», «Файл (dt):» with its file choice, «Учетные данные для подключения» (the user's button reads def.usr), the red warning that
+/// «Загрузить конфигурацию из файла (*.cf)»: as the live original, the window's title «Загрузка данных конфигурации (DT)» / «Загрузка
+/// структуры конфигурации (CF)» and the base's name in the white panel (user's decision 4 of 15.11), «Файл (dt):» with its file choice, «Учетные данные для подключения» (the user's button reads def.usr), the red warning that
 /// turns into «Информационная база занята!…» (checked every 3.5 s, the button disabled meanwhile), «Отмена» and «Выполнить загрузку».
 /// </summary>
 internal static class BackupLoadWindow
 {
+    /// <summary>The title of the messages of the load (the original's Caption of FormLoad.dfm).</summary>
     public const string Caption = "Загрузка данных";
 
     public static async Task<BackupLoadChoice?> Show(Window owner, UiTypography typography, BaseEntry entry, BackupFormat format, (string User, string Password) login)
     {
         var dt = format == BackupFormat.Dt;
-        var dialog = new Window { Title = Caption, Width = 560, Height = 380, MinWidth = 380, MinHeight = 320,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        var dialog = new Window { Title = dt ? "Загрузка данных конфигурации (DT)" : "Загрузка структуры конфигурации (CF)", Width = 540, Height = 300, MinWidth = 380, MinHeight = 300,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, CanMaximize = false, CanMinimize = false };
         var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var shut = false;
         var file = BackupDialogs.Field(dt ? "Файл (dt)" : "Файл (cf)");
         // The original's filters: «Выгрузка ИБ (*.dt)» / «Выгрузка конфигурации (*.cf)» and «Все файлы».
         var filter = dt ? "Выгрузка ИБ (*.dt)" : "Выгрузка конфигурации (*.cf)";
-        file.InnerRightContent = BackupDialogs.Inner(new TextBlock { Text = "…" }, "Выбрать файл", async () =>
+        // The common path field with the file icon, as the new base window (step 3v).
+        DialogLayout.PathBox(file, "file", typography.DialogIconSize, "Выбрать файл", async () =>
         {
             try
             {
@@ -860,30 +841,37 @@ internal static class BackupLoadWindow
         file.TextChanged += (_, _) => message.Text = "";
         var user = BackupDialogs.UserField(typography, entry, login.User, (text, error) => BackupDialogs.Say(message, text, error), () => shut);
         var password = BackupDialogs.PasswordField(login.Password);
+        // About 16 × the font, as the original's short fields; a narrower window puts them under their captions (step 3v).
+        foreach (var box in new[] { user, password })
+        {
+            box.Width = Math.Round(typography.DialogSize * 16); box.HorizontalAlignment = HorizontalAlignment.Left;
+            box.SetValue(DialogLayout.LeastWidthProperty, box.Width);
+        }
         var credentials = new StackPanel { Spacing = 8 };
         credentials.Children.Add(DialogLayout.Field("Пользователь:", user));
         credentials.Children.Add(DialogLayout.Field("Пароль:", password));
 
-        // The original's Image1 and lbStatusText: the warning, and the busy base. The glyph has the field's colour: white on the light
-        // theme's red, dark on the dark theme's pink (white on it was about 1.7:1; Grok audit, part 4).
-        var sign = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = UiColors.Error, VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "!", Foreground = UiColors.Field, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center } };
+        // The original's Image1 and lbStatusText: the warning, and the busy base. The warning triangle of the message icons (step 3v):
+        // a dark «!» on yellow, readable on both themes.
+        var sign = UiIcons.Create("warning", Math.Round(typography.DialogSize * 2));
+        sign.VerticalAlignment = VerticalAlignment.Center;
         var warning = new TextBlock { Text = BackupForms.LoadWarning, Foreground = UiColors.Error, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         var warningRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10 };
         warningRow.Children.Add(sign); Grid.SetColumn(warning, 1); warningRow.Children.Add(warning);
 
         var fields = new StackPanel { Spacing = 12 };
         fields.Children.Add(DialogLayout.Field(dt ? "Файл (dt):" : "Файл (cf):", file));
-        fields.Children.Add(DialogLayout.Section("Учетные данные для подключения", credentials));
+        fields.Children.Add(DialogLayout.Group("Учетные данные для подключения", credentials, typography.DialogSize, line: true));
+        // The captions in one column by the right edge, as the base's properties (step 3a); a narrow window puts them above (step 3v).
+        fields.SetValue(DialogLayout.RightCaptionsProperty, true); DialogLayout.AlignCaptions(fields);
 
 
         // As the original: «Отмена» on the left, «Выполнить загрузку» on the right.
         var cancel = SettingsWindow.Command("Отмена", () => dialog.Close(null)); cancel.IsCancel = true;
         var start = SettingsWindow.Command("Выполнить загрузку", () => { }); start.IsDefault = true; start.FontWeight = FontWeight.Bold;
-        var buttons = new DockPanel();
-        DockPanel.SetDock(cancel, Dock.Left); buttons.Children.Add(cancel);
-        start.HorizontalAlignment = HorizontalAlignment.Right; buttons.Children.Add(start);
+        foreach (var button in new[] { cancel, start }) button.MinWidth = Math.Round(typography.DialogSize * 8);
+        // The message on one line between «Отмена» and «Выполнить загрузку», as the bottom bar of the base's properties (step 3v).
+        var buttons = DialogLayout.Footer(dialog, message, cancel, start, () => typography);
 
         var checking = false; var allowed = true; var asking = false;
         void Show(BackupBusyView view) { warning.Text = view.Text; allowed = view.Allowed; start.IsEnabled = allowed && !asking; }
@@ -905,7 +893,7 @@ internal static class BackupLoadWindow
                 if (path.Length == 0) { await BackupDialogs.Inform(dialog, typography, Caption, BackupRestore.NoFile); file.Focus(); return; }
                 var exists = Path.IsPathFullyQualified(path) && await Task.Run(() => File.Exists(path));
                 if (shut) return;
-                if (!exists) { await BackupDialogs.Inform(dialog, typography, Caption, BackupRestore.MissingFile); file.Focus(); return; }
+                if (!exists) { await BackupDialogs.Inform(dialog, typography, Caption, BackupRestore.MissingFile, error: true); file.Focus(); return; }
                 // The window loads what it says: a configuration is not loaded by «*.dt», nor an archive by either.
                 if (BackupRestore.FormatOf(path) != format)
                 { await BackupDialogs.Inform(dialog, typography, Caption, dt ? "Выберите файл выгрузки информационной базы (*.dt)." : "Выберите файл конфигурации (*.cf)."); file.Focus(); return; }
@@ -917,8 +905,8 @@ internal static class BackupLoadWindow
         }
         start.Click += async (_, _) => await Start();
 
-        var heading = BackupDialogs.Heading(dt ? "Загрузка данных конфигурации (DT)" : "Загрузка структуры конфигурации (CF)", "", centered: true);
-        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(BackupDialogs.Pinned(fields, warningRow), buttons, message, scrollBody: false));
+        var heading = BackupDialogs.Heading(entry.Name, "", typography.DialogSize, centered: true);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(BackupDialogs.Pinned(fields, warningRow), buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
         BackupDialogs.KeepSingleLines(dialog);
         cancel.Margin = start.Margin = new Thickness(0);

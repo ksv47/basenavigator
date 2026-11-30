@@ -60,7 +60,7 @@ internal sealed class BackupScenarioWindow : Window
     public BackupScenarioWindow(BackupScenario scenario, bool isNew, Func<BackupScenario, Task<string?>> save, UiTypography typography)
     {
         this.scenario = scenario; this.isNew = isNew; this.save = save; this.typography = typography;
-        Width = 640; Height = 440; MinWidth = 380; MinHeight = 320; WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false;
+        Width = 640; Height = 420; MinWidth = 380; MinHeight = 320; WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false; CanMaximize = false; CanMinimize = false;
         UpdateTitle();
         Closing += (_, e) => { if (saving) e.Cancel = true; };
 
@@ -77,7 +77,8 @@ internal sealed class BackupScenarioWindow : Window
         var describe = Panel();
         describe.Children.Add(DialogLayout.Label("Наименование:")); describe.Children.Add(name);
         describe.Children.Add(DialogLayout.Label("Краткое описание:")); describe.Children.Add(description);
-        describe.Children.Add(Muted("Пустое описание повторяет наименование."));
+        // The paragraphs of the pages are the tips of their fields, shown also by the keyboard focus (step 3v).
+        ToolTip.SetTip(description, "Пустое описание повторяет наименование."); DialogLayout.TipOnFocus(description);
 
         // 2. «Шаблон имени архива».
         template = Field("Шаблон имени файла архива", scenario.Template);
@@ -87,10 +88,13 @@ internal sealed class BackupScenarioWindow : Window
         naming.Children.Add(DialogLayout.Label("В имени файла можно использовать следующие переменные:"));
         var help = new SelectableTextBlock { Text = string.Join(Environment.NewLine, MacroHelp), TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetName(help, "Переменные шаблона имени файла");
-        naming.Children.Add(new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Background = UiColors.Field, Padding = new Thickness(8, 6), Child = help });
-        naming.Children.Add(Muted("Точки заменяются на «-», расширение добавляется по формату выгрузки; при пустом префиксе начальный «_» убирается."));
+        // On the window's colour in a frame, as the original's list of the variables (step 3v); it has no scroll of its own.
+        naming.Children.Add(new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Background = UiColors.Surface, Padding = new Thickness(8, 6), Child = help });
+        ToolTip.SetTip(template, "Точки заменяются на «-», расширение добавляется по формату выгрузки; при пустом префиксе начальный «_» убирается.");
+        DialogLayout.TipOnFocus(template);
 
-        // 3. «Место назначения»: the original's tab «Мой компьютер» (the tab «FTP» is not shown).
+        // 3. «Место назначения»: the original's tab «Мой компьютер» (the tab «FTP» is not shown); its caption is not repeated —
+        // the folders stand on the page at once (user's decision of 15.11, step 3v).
         useFolder1 = Check(" Выполнить выгрузку на компьютер или сетевой диск", scenario.UseFolder1, "Выполнить выгрузку на компьютер или сетевой диск");
         folder1 = FolderField("1. Каталог", scenario.Folder1);
         folder1.PlaceholderText = "Будет использован каталог по-умолчанию";
@@ -104,8 +108,10 @@ internal sealed class BackupScenarioWindow : Window
         first.Children.Add(DialogLayout.Label("1. Каталог:")); first.Children.Add(folder1);
         var others = new StackPanel { Spacing = 8, Margin = new Thickness(16, 0, 0, 0) };
         others.Children.Add(otherCaption);
-        others.Children.Add(Indented(DialogLayout.Field(useFolder2, folder2)));
-        others.Children.Add(Indented(DialogLayout.Field(useFolder3, folder3)));
+        // «2./3. Каталог:» and the field on one row, as the original; the field goes under the flag only when it would be left too
+        // narrow (DialogLayout.Inline; Grok audit 3v, P2: Field stacked them in the 640 window).
+        others.Children.Add(Indented(DialogLayout.Inline(useFolder2, folder2)));
+        others.Children.Add(Indented(DialogLayout.Inline(useFolder3, folder3)));
         void Refresh()
         {
             // As the original's FormRefresh: the flag enables the folders; «2.» and «3.» also need their own flags.
@@ -123,7 +129,6 @@ internal sealed class BackupScenarioWindow : Window
         target.Children.Add(useFolder1); target.Children.Add(first); target.Children.Add(others);
         target.Children.Add(Muted("Допускается использование всех переменных, применяемых для шаблона имени файла архива. " +
             "Готовый файл копируется в отмеченные каталоги «2.» и «3.» после выгрузки."));
-        var destination = DialogLayout.Section("Мой компьютер", target);
 
         // 4. «Параметры выгрузки»: the original's rgFormat without RAR, its panel «Параметры архивирования» shown, and «Хранить копий».
         var formatCaptions = new[] { "Выгрузка информационной базы (*.dt)", "Выгрузка структуры конфигурации (*.cf)",
@@ -143,27 +148,34 @@ internal sealed class BackupScenarioWindow : Window
         keepCopies = new NumericUpDown { Minimum = decimal.MinValue, Maximum = decimal.MaxValue, Increment = 1, FormatString = "0", Value = scenario.KeepCopies,
             ClipValueToMinMax = false, MinWidth = 120, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(keepCopies, "Хранить копий");
-        var volumeRow = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 6 };
-        volumeRow.Children.Add(new TextBlock { Text = "Размер тома:", VerticalAlignment = VerticalAlignment.Center });
+        // Captions on the left of their fields, in the page's caption column. The original's «Разделение: [ ] Размер тома: [ ] МБ» row
+        // does not fit the page of the 640 window (the volume went under its list and the caption hung between): «Размер тома:» has
+        // its own row (step 3v, live check).
+        split.HorizontalAlignment = HorizontalAlignment.Left; split.MinWidth = Math.Round(typography.DialogSize * 12);
+        compression.HorizontalAlignment = HorizontalAlignment.Left; compression.MinWidth = split.MinWidth;
+        var volumeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         volumeRow.Children.Add(volumeSize);
         volumeRow.Children.Add(new TextBlock { Text = "МБ", VerticalAlignment = VerticalAlignment.Center });
         var archive = Panel();
         archive.Children.Add(DialogLayout.Field("Сжатие:", compression));
         archive.Children.Add(DialogLayout.Field("Разделение:", split));
-        archive.Children.Add(DialogLayout.Field(new TextBlock(), volumeRow));
-        archive.Children.Add(Muted("Тома — части «имя.zip.001», «.002»…; их открывает 7-Zip. Для форматов DT и CF эти параметры не применяются."));
-        archivePanel = DialogLayout.Section("Параметры архивирования", archive);
+        archive.Children.Add(DialogLayout.Field("Размер тома:", volumeRow));
+        ToolTip.SetTip(split, "Тома — части «имя.zip.001», «.002»…; их открывает 7-Zip. Для форматов DT и CF эти параметры не применяются.");
+        DialogLayout.TipOnFocus(split);
+        // Groups with a line under the caption, as the base's properties (step 3a), for the original's GroupBoxes (step 3v).
+        archivePanel = DialogLayout.Group("Параметры архивирования", archive, typography.DialogSize, line: true);
         void Archive()
         {
             // The panel stays in view; its fields apply to a ZIP only. «Размер тома» is for «Определить», as in the original.
             var zip = formats[2].IsChecked == true;
             compression.IsEnabled = split.IsEnabled = zip;
-            volumeSize.IsEnabled = zip && split.SelectedIndex == (int)BackupSplit.Custom;
+            // The whole row, so its caption «Размер тома:» and «МБ» are grey with the field (Linux check 3v, Н3).
+            volumeRow.IsEnabled = zip && split.SelectedIndex == (int)BackupSplit.Custom;
         }
         foreach (var radio in formats) radio.IsCheckedChanged += (_, _) => Archive();
         split.SelectionChanged += (_, _) => Archive();
         Archive();
-        var formatList = new StackPanel { Spacing = 6, Margin = new Thickness(8, 0, 0, 0) };
+        var formatList = new StackPanel { Spacing = 6 };
         foreach (var radio in formats) formatList.Children.Add(radio);
         // The arrows move between the formats as in the original's radio group.
         foreach (var radio in formats)
@@ -176,14 +188,19 @@ internal sealed class BackupScenarioWindow : Window
             };
         var keep = Panel();
         keep.Children.Add(DialogLayout.Field("Хранить копий:", keepCopies));
-        keep.Children.Add(Muted("0 — хранить все. После успешной выгрузки удаляются самые старые копии этой базы по этому сценарию сверх указанного числа " +
-            "(только файлы из списка выгрузок, во всех каталогах сценария)."));
+        ToolTip.SetTip(keepCopies, "0 — хранить все. После успешной выгрузки удаляются самые старые копии этой базы по этому сценарию сверх указанного числа " +
+            "(только файлы из списка выгрузок, во всех каталогах сценария).");
+        DialogLayout.TipOnFocus(keepCopies);
         var unload = new StackPanel { Spacing = 16 };
-        unload.Children.Add(DialogLayout.Section("Варианты форматов выгрузки данных", formatList));
+        unload.Children.Add(DialogLayout.Group("Варианты форматов выгрузки данных", formatList, typography.DialogSize, line: true));
         unload.Children.Add(archivePanel);
-        unload.Children.Add(DialogLayout.Section("Хранение копий", keep));
+        unload.Children.Add(DialogLayout.Group("Хранение копий", keep, typography.DialogSize, line: true));
+        // The captions of the page in one column by the right edge, as the base's properties (step 3v).
+        unload.SetValue(DialogLayout.RightCaptionsProperty, true); DialogLayout.AlignCaptions(unload);
 
-        pages = [describe, naming, destination, unload];
+        pages = [describe, naming, target, unload];
+        // Inside the frame of the page, as the pages of the base's properties (step 3v).
+        foreach (var shown in pages) shown.Margin = new Thickness(8, 6, 8, 8);
         // The original's FormSetFocus: «1. Каталог» on the destination page when it can take the focus, else the flag above it.
         firstFields = [name, template, folder1, formats[0]];
         fields = new()
@@ -214,21 +231,31 @@ internal sealed class BackupScenarioWindow : Window
         AutomationProperties.SetName(navigation, "Разделы сценария");
         ToolTip.SetTip(navigation, "Alt+1 — Описание сценария; Alt+2 — Шаблон имени архива; Alt+3 — Место назначения; Alt+4 — Параметры выгрузки");
         navigation.SelectionChanged += (_, _) => ShowSection(Math.Max(0, navigation.SelectedIndex), false);
-        var right = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 10 };
-        right.Children.Add(new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 0, 0, 5), Child = pageTitle });
-        Grid.SetRow(page, 1); right.Children.Add(page);
-        var body = new Grid { ColumnDefinitions = new("190,*"), RowDefinitions = new("Auto,*"), ColumnSpacing = 12, RowSpacing = 10 };
-        body.Children.Add(navigation); Grid.SetRowSpan(navigation, 2);
-        Grid.SetColumn(right, 1); Grid.SetRowSpan(right, 2); body.Children.Add(right);
+        // The sections as the pressed buttons of the base's properties (step 3a).
+        DialogLayout.Sections(navigation, typography);
+        // The original's page control with hidden tabs: a 1 px frame round the page; its scroll bar always there, so a page that only
+        // just fits does not switch between two layouts (as the base's properties, step 3v).
+        page.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Visible;
+        var pageFrame = new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Child = page };
+        // The title of the section across the window over the sections and the page, without a line (the original's lbTitle, step 3v).
+        var body = new Grid { ColumnDefinitions = new("190,*"), RowDefinitions = new("Auto,Auto,*"), ColumnSpacing = 6, RowSpacing = 8 };
+        // Bold, about 4/3 of the dialog font, as the headings of the backup windows and the new base window (Codex audit 3v, P3).
+        pageTitle.FontWeight = FontWeight.Bold; pageTitle.FontSize = Math.Round(typography.DialogSize * 4 / 3);
+        Grid.SetColumnSpan(pageTitle, 2); body.Children.Add(pageTitle);
+        Grid.SetRow(navigation, 1); Grid.SetRowSpan(navigation, 2); body.Children.Add(navigation);
+        Grid.SetRow(pageFrame, 1); Grid.SetColumn(pageFrame, 1); Grid.SetRowSpan(pageFrame, 2); body.Children.Add(pageFrame);
         // A narrow window puts the sections above the page, as the base properties do.
         body.SizeChanged += (_, _) =>
         {
             var narrow = body.Bounds.Width < 560;
-            var width = Math.Max(170, Sections.Max(x => UiTypography.Measure(x, FontFamily, FontSize).Width) + 36);
+            // At most 40 % of the window: a wider font (DejaVu on Linux at 22) made the column as wide as «Шаблон имени архива» and
+            // left the page too narrow for its lists (Linux check 3v, Н1); a longer section name wraps instead.
+            var width = Math.Min(Math.Max(170, Sections.Max(x => UiTypography.Measure(x, FontFamily, FontSize).Width) + 36), Math.Floor(body.Bounds.Width * 0.4));
             body.ColumnDefinitions[0].Width = narrow ? new GridLength(1, GridUnitType.Star) : new GridLength(width);
             body.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            body.ColumnSpacing = narrow ? 0 : 6;
             Grid.SetRowSpan(navigation, narrow ? 1 : 2); navigation.MaxHeight = narrow ? Math.Max(100, FontSize * 4 + 24) : double.PositiveInfinity;
-            Grid.SetColumn(right, narrow ? 0 : 1); Grid.SetRow(right, narrow ? 1 : 0); Grid.SetRowSpan(right, narrow ? 1 : 2);
+            Grid.SetColumn(pageFrame, narrow ? 0 : 1); Grid.SetRow(pageFrame, narrow ? 2 : 1); Grid.SetRowSpan(pageFrame, narrow ? 1 : 2);
         };
 
         // As the original: «Закрыть» on the left, «OK» and «Применить» on the right.
@@ -236,15 +263,15 @@ internal sealed class BackupScenarioWindow : Window
         var ok = SettingsWindow.Command("OK", async () => { if (await Commit()) Close(); });
         var apply = SettingsWindow.Command("Применить", async () => await Commit());
         ToolTip.SetTip(ok, "Сохранить сценарий и закрыть окно · Ctrl+Enter");
-        var buttons = new DockPanel();
-        DockPanel.SetDock(close, Dock.Left); buttons.Children.Add(close);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 2 };
         actions.Children.Add(ok); actions.Children.Add(apply);
-        buttons.Children.Add(actions);
-        foreach (var button in new[] { close, ok, apply }) button.MinWidth = 90;
+        // The message on one line between «Закрыть» and «OK», as the bottom bar of the base's properties (step 3v).
+        var buttons = DialogLayout.Footer(this, message, close, actions, () => typography);
+        // At least 8 × the font, as the buttons of the settings (step 3v).
+        foreach (var button in new[] { close, ok, apply }) button.MinWidth = Math.Round(typography.DialogSize * 8);
         // The original's TabOrder: «OK», «Применить», then «Закрыть» (on the left).
         KeyboardNavigation.SetTabIndex(actions, 0); KeyboardNavigation.SetTabIndex(close, 1);
-        Content = DialogLayout.Frame(body, buttons, message, scrollBody: false);
+        Content = DialogLayout.Frame(body, buttons, scrollBody: false);
 
         KeyDown += async (_, e) =>
         {
@@ -254,6 +281,12 @@ internal sealed class BackupScenarioWindow : Window
         };
         typography.ApplyDialog(this);
         MinWidth *= UiTypography.DialogScale(typography.DialogSize); MinHeight *= UiTypography.DialogScale(typography.DialogSize);
+        // The least window keeps the three buttons in one row at any font, as «Выполнение сценария» (step 3v; at font 22 «Применить»
+        // stood past the right edge): each is its text with the padding (10 + border) and its margin of 6, or 8 × the font; the gap
+        // between «OK» and «Применить», the two gaps of the footer, the frame's margins and a little room.
+        double ButtonWidth(string text) =>
+            Math.Max(Math.Round(typography.DialogSize * 8), Math.Ceiling(UiTypography.Measure(text, typography.DialogFamily, typography.DialogSize).Width) + 22) + 6;
+        MinWidth = Math.Max(MinWidth, Math.Ceiling(ButtonWidth("Закрыть") + ButtonWidth("OK") + ButtonWidth("Применить") + 2 + 16 + 24 + 8));
         ShowSection(0, false);
         Opened += (_, _) => Dispatcher.UIThread.Post(() => { name.Focus(); name.SelectAll(); }, DispatcherPriority.Input);
     }
@@ -372,16 +405,11 @@ internal sealed class BackupScenarioWindow : Window
         AutomationProperties.SetName(box, automation); return box;
     }
 
-    /// <summary>The original's TKAVButtonedEdit: a folder glyph on the left and «…» on the right that picks the folder.</summary>
+    /// <summary>The original's TKAVButtonedEdit as the common path field (step 3v): a folder icon on the left and «…» inside on the right.</summary>
     private TextBox FolderField(string automation, string value)
     {
         var box = Field(automation, value);
-        var glyph = UiIcons.Create("folder", typography.IconSize); glyph.Margin = new Thickness(6, 0, 0, 0); glyph.VerticalAlignment = VerticalAlignment.Center;
-        box.InnerLeftContent = glyph;
-        var browse = new Button { Content = "…", Padding = new Thickness(8, 0), MinHeight = 0, VerticalAlignment = VerticalAlignment.Stretch,
-            Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
-        ToolTip.SetTip(browse, "Выбрать каталог"); AutomationProperties.SetName(browse, "Выбрать каталог: " + automation);
-        browse.Click += async (_, _) =>
+        return DialogLayout.PathBox(box, "folder", typography.DialogIconSize, "Выбрать каталог: " + automation, async () =>
         {
             try
             {
@@ -389,25 +417,6 @@ internal sealed class BackupScenarioWindow : Window
                 if (chosen.FirstOrDefault()?.TryGetLocalPath() is { } path) box.Text = path;
             }
             catch (Exception ex) { message.Foreground = UiColors.Error; message.Text = LegacyImport.ErrorMessage(ex); }
-        };
-        box.InnerRightContent = browse;
-        return box;
-    }
-
-    /// <summary>A question of the scenario pages with «Да» and «Нет»; <paramref name="safeDefault"/> makes «Нет» the default answer.</summary>
-    public static async Task<bool> Ask(Window owner, UiTypography typography, string title, string text, bool safeDefault)
-    {
-        var box = new Window { Title = title, Width = 440, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false };
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        var yes = SettingsWindow.Command("Да", () => box.Close(true));
-        var no = SettingsWindow.Command("Нет", () => box.Close(false)); no.IsCancel = true;
-        (safeDefault ? no : yes).IsDefault = true;
-        buttons.Children.Add(yes); buttons.Children.Add(no);
-        box.Content = DialogLayout.Frame(DialogLayout.Label(text), buttons);
-        typography.ApplyDialog(box);
-        box.CanResize = false;
-        box.Opened += (_, _) => Dispatcher.UIThread.Post(() => (safeDefault ? no : yes).Focus(), DispatcherPriority.Input);
-        return await box.ShowDialog<bool>(owner);
+        });
     }
 }

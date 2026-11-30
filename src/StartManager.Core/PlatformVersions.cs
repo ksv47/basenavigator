@@ -21,13 +21,21 @@ public static class PlatformVersions
     /// families always go from the newest. On Windows a 64-bit build is marked (x64), a 32-bit one (x32) when its 64-bit twin is
     /// there too, as in the original. Linux starts a client of its own architecture only (<see cref="PlatformCatalog.Select"/>):
     /// the others are not offered there.</summary>
+    /// <param name="family">The family of a branch (8.2) whose rule is edited: only its own builds, and no family at all when none
+    /// is installed (issue #2: the branch 8.2 was offered 8.5 and 8.3). Null: every family.</param>
     public static IReadOnlyList<PlatformVersionNode> Build(IEnumerable<PlatformInstallation> installations, PlatformBitFilter filter, bool descending, bool windows,
-        PlatformArchitecture native = PlatformArchitecture.X64)
+        PlatformArchitecture native = PlatformArchitecture.X64, string? family = null)
     {
+        int? only = null;
+        if (family is not null)
+        {
+            if (PlatformBranches.Family(family) != family) throw new ArgumentException($"Ветка платформы «{family}»: ожидается номер вида 8.3.", nameof(family));
+            only = int.Parse(family.Split('.')[1]);
+        }
         var builds = installations.Where(x => x.Version.Major == 8 && x.Version.Revision >= 0 && (windows || x.Architecture == native))
             .GroupBy(x => (x.Version, x.Architecture)).Select(x => x.OrderBy(y => y.Thin).First()).ToList();
-        var shown = builds.Where(x => !windows || filter == PlatformBitFilter.All ||
-            x.Architecture == (filter == PlatformBitFilter.X86 ? PlatformArchitecture.X86 : PlatformArchitecture.X64)).ToList();
+        var shown = builds.Where(x => (only is null || x.Version.Minor == only) && (!windows || filter == PlatformBitFilter.All ||
+            x.Architecture == (filter == PlatformBitFilter.X86 ? PlatformArchitecture.X86 : PlatformArchitecture.X64))).ToList();
         string Suffix(PlatformInstallation build) => !windows ? "" : build.Architecture switch
         {
             PlatformArchitecture.X64 => " (x64)",
@@ -36,7 +44,7 @@ public static class PlatformVersions
             _ => ""
         };
         IEnumerable<T> Order<T, TKey>(IEnumerable<T> items, Func<T, TKey> key) => descending ? items.OrderByDescending(key) : items.OrderBy(key);
-        var families = shown.Select(x => x.Version.Minor).Append(3).Distinct().OrderDescending();
+        var families = shown.Select(x => x.Version.Minor).Concat(only is null ? [3] : []).Distinct().OrderDescending();
         return families.Select(family => new PlatformVersionNode($"8.{family}", 0,
             Order(shown.Where(x => x.Version.Minor == family).GroupBy(x => x.Version.Build), x => x.Key).Select(release =>
                 new PlatformVersionNode($"8.{family}.{release.Key}", 1,

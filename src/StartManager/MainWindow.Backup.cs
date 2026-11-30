@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         try { return await Task.Run(() => PlatformCatalog.Resolve(snapshot, entry, FindInstallations(snapshot), designer: true)); }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException or UnauthorizedAccessException)
         {
-            await BackupDialogs.Inform(owner, typography, title, "Клиент 1С не найден: " + ex.Message);
+            await BackupDialogs.Inform(owner, typography, title, "Клиент 1С не найден: " + ex.Message, error: true);
             return null;
         }
     }
@@ -71,7 +71,7 @@ public sealed partial class MainWindow
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 AppLog.Warning("backup.scenarios.read_failed", ex);
-                await BackupDialogs.Inform(this, typography, BackupExecuteWindow.Caption, "Сценарии резервирования не прочитаны: " + LegacyImport.ErrorMessage(ex));
+                await BackupDialogs.Inform(this, typography, BackupExecuteWindow.Caption, "Сценарии резервирования не прочитаны: " + LegacyImport.ErrorMessage(ex), error: true);
                 RestoreListFocus(); return;
             }
             var login = await BackupLogin(entry);
@@ -108,9 +108,9 @@ public sealed partial class MainWindow
             result = new BackupResult(false, "Выгрузка не выполнена: " + LegacyImport.ErrorMessage(ex));
         }
         if (result is null) { AppLog.Info("backup.declined"); return false; }
-        AppLog.Info(result.Success ? "backup.done" : "backup.not_done");
+        AppLog.Info(result.Success ? "backup.done" : result.Cancelled ? "backup.cancelled" : "backup.not_done");
         if (!closed) status.Text = result.Message;
-        await BackupDialogs.Inform(owner, typography, title, BackupForms.Report(result));
+        await BackupDialogs.Inform(owner, typography, title, BackupForms.Report(result), error: !result.Success && !result.Cancelled);
         return result.Success;
     }
 
@@ -127,7 +127,7 @@ public sealed partial class MainWindow
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 AppLog.Warning("backup.journal.read_failed", ex);
-                await BackupDialogs.Inform(this, typography, BackupListWindow.Caption, "Журнал выгрузок не прочитан: " + LegacyImport.ErrorMessage(ex));
+                await BackupDialogs.Inform(this, typography, BackupListWindow.Caption, "Журнал выгрузок не прочитан: " + LegacyImport.ErrorMessage(ex), error: true);
                 RestoreListFocus(); return;
             }
             if (closed) return;
@@ -190,9 +190,9 @@ public sealed partial class MainWindow
                 result = new RestoreResult(false, "Загрузка не выполнена: " + LegacyImport.ErrorMessage(ex));
             }
             if (result is null) { AppLog.Info("restore.declined"); return; }
-            AppLog.Info(result.Success ? "restore.done" : "restore.not_done");
+            AppLog.Info(result.Success ? "restore.done" : result.Cancelled ? "restore.cancelled" : "restore.not_done");
             if (!closed) status.Text = result.Message;
-            await BackupDialogs.Inform(this, typography, title, result.Message);
+            await BackupDialogs.Inform(this, typography, title, result.Message, error: !result.Success && !result.Cancelled);
         }
         finally { RestoreListFocus(); }
     }

@@ -144,8 +144,10 @@ public sealed record InfobaseLock(bool On, DateTime? Start, DateTime? End, strin
         File.Delete(path);
     }
 
-    // Tests: runs once the new file is staged, before the last comparison.
-    internal static Action<string>? Staged;
+    // Tests: runs once the new file is staged, before the last comparison. Kept per flow (AsyncLocal): a test class running in
+    // parallel never sees another test's hook (it changed the other class's lock file, 30.11).
+    private static readonly AsyncLocal<Action<string>?> staged = new();
+    internal static Action<string>? Staged { get => staged.Value; set => staged.Value = value; }
 
     private static void Check(string path, string? expected)
     {

@@ -6,8 +6,8 @@
     <Product>БазоНавигатор</Product>
     <AssemblyTitle>БазоНавигатор</AssemblyTitle>
     <Version>0.4.0</Version>
-    <AssemblyVersion>0.4.0.5</AssemblyVersion>
-    <FileVersion>0.4.0.5</FileVersion>
+    <AssemblyVersion>0.4.0.6</AssemblyVersion>
+    <FileVersion>0.4.0.6</FileVersion>
     <ApplicationIcon>Assets/basenavigator.ico</ApplicationIcon>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -29,9 +29,9 @@
     <None Include="../../THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- MIT: the licence goes with every copy. In Assets/ because updaters up to 0.4.0.0 refuse other top-level files. -->
     <None Include="../../LICENSE" Link="Assets/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.1.2" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.2" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <ProjectReference Include="../StartManager.Core/StartManager.Core.csproj" />
   </ItemGroup>
 </Project>

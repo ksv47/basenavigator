@@ -85,7 +85,8 @@ public static class PlatformCatalog
         {
             foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Environment.GetEnvironmentVariable("ProgramW6432") })
-                if (!string.IsNullOrWhiteSpace(root)) yield return Path.Combine(root, "1cv8");
+                // 8.2 and 8.1 install into folders of their own (1cv82\8.2.19.130\bin, 1cv81\bin), beside 1cv8 of 8.3 and later (issue #2).
+                if (!string.IsNullOrWhiteSpace(root)) foreach (var name in new[] { "1cv8", "1cv82", "1cv81" }) yield return Path.Combine(root, name);
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (local.Length > 0) foreach (var name in new[] { "1cv8", "1cv8_x86", "1cv8_x64" }) yield return Path.Combine(local, "Programs", name);
         }

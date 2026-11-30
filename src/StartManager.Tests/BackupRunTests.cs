@@ -185,13 +185,14 @@ public sealed class BackupRunTests : IDisposable
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         var plan = Prepared(Request(), "sleepmade");
         var cancelled = await RunBackup(plan, cancel: cancel.Token);
-        Assert.False(cancelled.Success); Assert.Contains("отменена", cancelled.Message);
+        Assert.False(cancelled.Success); Assert.Contains("отменена", cancelled.Message); Assert.True(cancelled.Cancelled);
         Assert.False(File.Exists(plan.Target)); Assert.Empty(Leftovers(Copies));
         var timedOut = await RunBackup(Prepared(Request(), "sleep"), timeout: TimeSpan.FromSeconds(1));
-        Assert.False(timedOut.Success); Assert.Contains("не завершила работу", timedOut.Message);
+        Assert.False(timedOut.Success); Assert.Contains("не завершила работу", timedOut.Message); Assert.False(timedOut.Cancelled);
         Assert.Empty(Leftovers(Copies));
         // Cancelled before the start: nothing runs.
-        Assert.Contains("отменена", (await RunBackup(Prepared(Request()), cancel: new CancellationToken(true))).Message);
+        var early = await RunBackup(Prepared(Request()), cancel: new CancellationToken(true));
+        Assert.Contains("отменена", early.Message); Assert.True(early.Cancelled);
     }
 
     [Fact] public async Task AnExistingFileIsReplacedOnlyWhenAgreed()
@@ -620,7 +621,7 @@ public sealed class BackupRunTests : IDisposable
                 await Fails(Archive("good.zip", ("1Cv8.1CD", "new")), BaseBusyCheck.BusyForLoad);
         // Cancelled: nothing changes.
         var cancelled = await BackupRestore.Run(BackupRestore.Plan(Restore(Archive("good2.zip", ("1Cv8.1CD", "new")))), cancel: new CancellationToken(true));
-        Assert.False(cancelled.Success); Assert.Contains("отменена", cancelled.Message);
+        Assert.False(cancelled.Success); Assert.Contains("отменена", cancelled.Message); Assert.True(cancelled.Cancelled);
         Assert.Equal("original", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.1CD")));
     }
 
@@ -730,18 +731,18 @@ public sealed class BackupRunTests : IDisposable
         Assert.True(plan.Recoverable);
         // 1C changes the base, then fails: the base comes back.
         var failed = await BackupRestore.Run(Touching(plan, "fail"));
-        Assert.False(failed.Success); Assert.Contains("возвращена в прежнее состояние", failed.Message); Assert.Null(failed.Kept);
+        Assert.False(failed.Success); Assert.Contains("возвращена в прежнее состояние", failed.Message); Assert.Null(failed.Kept); Assert.False(failed.Cancelled);
         Assert.Equal("base data", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.1CD")));
         Assert.Empty(Aside());
         // Cancelled and timed out while 1C works: the same.
         using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
         {
             var cancelled = await BackupRestore.Run(Touching(BackupRestore.Plan(Restore(cf)), "sleep"), cancel: cancel.Token);
-            Assert.False(cancelled.Success); Assert.Contains("отменена", cancelled.Message);
+            Assert.False(cancelled.Success); Assert.Contains("отменена", cancelled.Message); Assert.True(cancelled.Cancelled);
         }
         Assert.Equal("base data", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.1CD")));
         var timedOut = await BackupRestore.Run(Touching(BackupRestore.Plan(Restore(dump)), "sleep"), timeout: TimeSpan.FromSeconds(1));
-        Assert.False(timedOut.Success); Assert.Equal("base data", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.1CD")));
+        Assert.False(timedOut.Success); Assert.False(timedOut.Cancelled); Assert.Equal("base data", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.1CD")));
         Assert.Equal("cgr", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.cgr")));
         Assert.Empty(Aside());
         // Success keeps what 1C made and removes the copy.
@@ -775,6 +776,53 @@ public sealed class BackupRunTests : IDisposable
         plan.Environment["BN_FAKE_RECORD"] = Record; plan.Environment["BN_FAKE_MODE"] = "fail";
         var result = await BackupRestore.Run(plan);
         Assert.False(result.Success); Assert.Contains("Серверная база могла измениться", result.Message);
+    }
+
+    // A cancel is told as information only when nothing is left to do (Linux check 3v, Н4; Codex recheck 4, P3): the flag is set for a
+    // clean cancel of an archive and of the safety copy, and not for a cancel that may have changed a server base or could not put
+    // every file of a file base back. (A 1C that could not be stopped is not forced here: the kill of a process cannot be made to fail.)
+    [Fact] public async Task ACleanCancelIsFlaggedAndAnUnsafeOneIsNot()
+    {
+        // A ZIP backup cancelled while archiving: nothing made.
+        var zip = BackupRun.Plan(Request(Scenario(BackupFormat.Zip)) with { Client = "" });
+        var archived = await RunBackup(zip, cancel: new CancellationToken(true));
+        Assert.False(archived.Success); Assert.Contains("отменена", archived.Message); Assert.True(archived.Cancelled);
+        Assert.False(File.Exists(zip.Target)); Assert.Empty(Leftovers(Copies));
+
+        // A load cancelled while the safety copy is made: the base is as it was, 1C did not start.
+        File.WriteAllText(Path.Combine(BaseFolder, "1Cv8.cgr"), "cgr");
+        var dump = Path.Combine(root, "d.dt"); File.WriteAllText(dump, "x");
+        using (var copying = new CancellationTokenSource())
+        {
+            var safety = await BackupRestore.Run(Touching(BackupRestore.Plan(Restore(dump)), ""),
+                progress: p => { if (p.Stage.StartsWith("Страховочная копия", StringComparison.Ordinal)) copying.Cancel(); }, cancel: copying.Token);
+            Assert.False(safety.Success); Assert.Contains("не изменена", safety.Message); Assert.True(safety.Cancelled);
+        }
+        Assert.False(File.Exists(Record));
+        Assert.Equal("base data", File.ReadAllText(Path.Combine(BaseFolder, "1Cv8.1CD"))); Assert.Empty(Aside());
+
+        // A server load cancelled while 1C works: the base may have changed — an error.
+        var server = BackupRestore.Plan(Restore(dump, ServerBase));
+        server.Environment["BN_FAKE_RECORD"] = Record; server.Environment["BN_FAKE_MODE"] = "sleep";
+        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+        {
+            var changed = await BackupRestore.Run(server, cancel: cancel.Token);
+            Assert.False(changed.Success); Assert.Contains("отменена", changed.Message); Assert.Contains("Серверная база могла измениться", changed.Message);
+            Assert.False(changed.Cancelled);
+        }
+
+        // A file load cancelled while 1C works, with a file of the base that cannot be put back (a folder took its place): an error,
+        // the copy is kept.
+        File.Delete(Record);
+        var cgr = Path.Combine(BaseFolder, "1Cv8.cgr");
+        using var stopping = new CancellationTokenSource();
+        var running = BackupRestore.Run(Touching(BackupRestore.Plan(Restore(dump)), "sleep"), cancel: stopping.Token);
+        for (var i = 0; i < 200 && !File.Exists(Record); i++) await Task.Delay(100);
+        Assert.True(File.Exists(Record));
+        File.Delete(cgr); Directory.CreateDirectory(cgr); File.WriteAllText(Path.Combine(cgr, "inside"), "x");
+        stopping.Cancel();
+        var lost = await running;
+        Assert.False(lost.Success); Assert.Contains("Не все прежние файлы", lost.Message); Assert.NotNull(lost.Kept); Assert.False(lost.Cancelled);
     }
 
     // A folder link inside the base: a junction on Windows (made without privileges), a symbolic link elsewhere.
