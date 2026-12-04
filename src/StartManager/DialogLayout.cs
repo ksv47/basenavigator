@@ -519,20 +519,11 @@ internal static class DialogLayout
         return footer;
     }
 
-    /// <summary>«Подробнее…» of a bottom bar: the whole message in a small window, selectable, closed by OK or Esc.</summary>
-    public static async Task ShowMessage(Window owner, string message, IBrush? foreground, UiTypography type)
-    {
-        var box = new Window { Title = "Сообщение", Width = 480, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false };
-        var text = new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = foreground };
-        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        var ok = SettingsWindow.Command("OK", box.Close); ok.IsDefault = ok.IsCancel = true; ok.Margin = default; buttons.Children.Add(ok);
-        box.Content = Frame(text, buttons);
-        type.ApplyDialog(box);
-        text.TextWrapping = TextWrapping.Wrap;
-        box.Opened += (_, _) => ok.Focus();
-        await box.ShowDialog(owner);
-    }
+    /// <summary>«Подробнее…» of a bottom bar: the whole message in a message box, selectable, closed by OK or Esc; an error (its colour)
+    /// gets the error icon.</summary>
+    public static Task ShowMessage(Window owner, string message, IBrush? foreground, UiTypography type) =>
+        MessageBoxes.Show(owner, type, "Сообщение", ReferenceEquals(foreground, UiColors.Error) ? "error" : "info", MessageBoxes.Text(null, [message], foreground),
+            [new MessageBoxes.Choice<bool>("OK", false) { Default = true, Cancel = true }], false);
 
     /// <summary>The one short note of a group: grey and one point smaller, as the original's notes (lblUpdNote, Label26).</summary>
     public static TextBlock Note(string text, double fontSize) => new()

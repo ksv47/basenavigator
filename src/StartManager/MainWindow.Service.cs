@@ -123,19 +123,8 @@ public sealed partial class MainWindow
     // A dangerous action: the safe answer is on the left, the default one and Escape; the action is on the right.
     private async Task<bool> ConfirmDanger(string heading, IEnumerable<string> lines, string action, Window? owner = null)
     {
-        var dialog = new Window { Title = "Подтверждение", Width = 560, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(new TextBlock { Text = heading, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
-        foreach (var line in lines) panel.Children.Add(DialogLayout.Label(line));
-        var buttons = new DockPanel();
-        var no = Action("Нет, я не уверен", () => dialog.Close(false)); no.IsCancel = no.IsDefault = true;
-        var yes = Action(action, () => dialog.Close(true));
-        DockPanel.SetDock(no, Dock.Left); DockPanel.SetDock(yes, Dock.Right);
-        no.HorizontalAlignment = HorizontalAlignment.Left; yes.HorizontalAlignment = HorizontalAlignment.Right;
-        buttons.Children.Add(no); buttons.Children.Add(yes);
-        dialog.Content = DialogLayout.Frame(panel, buttons);
-        typography.ApplyDialog(dialog); dialog.Opened += (_, _) => no.Focus();
-        var confirmed = await dialog.ShowDialog<bool>(owner ?? this);
+        var confirmed = await MessageBoxes.Show(owner ?? this, typography, "Подтверждение", "warning", MessageBoxes.Text(heading, lines),
+            [new MessageBoxes.Choice<bool>("Нет, я не уверен", false) { Default = true, Cancel = true }, new(action, true)], false, split: true, width: 560);
         RestoreListFocus();
         return confirmed;
     }

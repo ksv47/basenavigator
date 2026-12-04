@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -144,7 +144,8 @@ public sealed partial class MainWindow
     private async void FormatListNames()
     {
         if (loadFailed || reading || closed || ListLocked()) return;
-        var dialog = new Window { Title = "Форматирование списка баз", Width = 560, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Window { Title = "Форматирование списка баз", Width = 560, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var groups = new CheckBox { Content = "Группы", IsChecked = true }; var basesBox = new CheckBox { Content = "Информационные базы", IsChecked = true };
         var cases = new[] { "Не форматировать", "Все буквы ЗАГЛАВНЫЕ", "Все буквы строчные", "Первая буква Заглавная", "Первая буква каждого слова Заглавная" };
         var caseButtons = cases.Select((text, index) => new RadioButton { Content = text, GroupName = "name-case", IsChecked = index == 0 }).ToArray();
@@ -154,20 +155,25 @@ public sealed partial class MainWindow
         var from = new TextBox { IsEnabled = false }; var to = new TextBox { IsEnabled = false };
         AutomationProperties.SetName(from, "Заменить строку"); AutomationProperties.SetName(to, "На строку");
         replace.IsCheckedChanged += (_, _) => from.IsEnabled = to.IsEnabled = replace.IsChecked == true;
-        var panel = new StackPanel { Spacing = 10 };
+        // As the other dialogs (steps 3a–3v): the heading with the list, then the groups of FormV8IFormat.
+        var heading = BackupDialogs.Heading("Форматирование списка баз", ListFile, typography.DialogSize);
         var scope = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var box in new Control[] { DialogLayout.Label("Обрабатывать:"), groups, basesBox }) { box.Margin = new Thickness(0, 0, 12, 0); box.VerticalAlignment = VerticalAlignment.Center; scope.Children.Add(box); }
-        panel.Children.Add(scope);
+        // The caption of the group already says «Обрабатывать»: the check boxes stand under it without repeating it.
+        foreach (var box in new Control[] { groups, basesBox }) { box.Margin = new Thickness(0, 0, 16, 0); box.VerticalAlignment = VerticalAlignment.Center; scope.Children.Add(box); }
         var caseGroup = new StackPanel { Spacing = 2 };
         foreach (var button in caseButtons) caseGroup.Children.Add(button);
-        panel.Children.Add(new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Padding = new Thickness(10, 6), Child = caseGroup });
-        panel.Children.Add(trim);
+        var extras = DialogLayout.Rows();
+        extras.Children.Add(trim);
         var replaceRow = new Grid { ColumnDefinitions = new("Auto,*,Auto,*"), ColumnSpacing = 8 };
         var onLabel = DialogLayout.Label("на:"); onLabel.VerticalAlignment = VerticalAlignment.Center;
         replace.VerticalAlignment = VerticalAlignment.Center;
         replaceRow.Children.Add(replace); Grid.SetColumn(from, 1); replaceRow.Children.Add(from);
         Grid.SetColumn(onLabel, 2); replaceRow.Children.Add(onLabel); Grid.SetColumn(to, 3); replaceRow.Children.Add(to);
-        panel.Children.Add(replaceRow);
+        extras.Children.Add(replaceRow);
+        var panel = DialogLayout.Groups(
+            DialogLayout.Group("Обрабатывать", scope, typography.DialogSize, line: true),
+            DialogLayout.Group("Регистр букв", caseGroup, typography.DialogSize, line: true),
+            DialogLayout.Group("Пробелы и замена", extras, typography.DialogSize, line: true));
         var preview = DialogLayout.Label("");
         panel.Children.Add(preview);
         NameFormat Format() => new((NameCase)CaseIndex(), trim.IsChecked == true, replace.IsChecked == true ? from.Text ?? "" : "",
@@ -196,7 +202,7 @@ public sealed partial class MainWindow
         var run = Action("Выполнить", () => { if (plan is { } p && (p.Bases > 0 || p.GroupMap.Count > 0)) dialog.Close(true); });
         run.IsDefault = true;
         buttons.Children.Add(cancel); buttons.Children.Add(run);
-        dialog.Content = DialogLayout.Frame(panel, buttons); typography.ApplyDialog(dialog);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons)); typography.ApplyDialog(dialog);
         if (!await dialog.ShowDialog<bool>(this) || plan is not { } chosen || closed) { RestoreListFocus(); return; }
         // One save; the plan is built again on the list as it is now, in case it changed while the window was open.
         try
@@ -243,26 +249,26 @@ public sealed partial class MainWindow
         var present = DriveInfo.GetDrives().Select(x => char.ToUpperInvariant(x.Name[0])).Where(char.IsAsciiLetterUpper).Distinct().Order().ToList();
         // As the original: «C:» with a colon.
         var letters = present.Concat(Enumerable.Range('A', 26).Select(x => (char)x).Except(present)).Select(x => x + ":").ToArray();
-        var dialog = new Window { Title = "Замена буквы диска в списке информационных баз", Width = 560, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Window { Title = "Замена буквы диска в списке информационных баз", Width = 560, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var file = new ComboBox { ItemsSource = files.Select(x => x.Label).ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var from = new ComboBox { ItemsSource = letters, SelectedItem = "C:", MinWidth = 80 };
         var to = new ComboBox { ItemsSource = letters, SelectedItem = "D:", HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetName(file, "Файл списка информационных баз"); AutomationProperties.SetName(from, "Заменить диск"); AutomationProperties.SetName(to, "На диск");
-        // The layout of FormReplacingDrive.dfm: the note on top; in a frame the list file under its caption, then one row
-        // «Заменить диск: [C:]  на диск: [ … ]»; «Закрыть» and «Выполнить» at the bottom right.
-        var panel = new StackPanel { Spacing = 10 };
-        var note = DialogLayout.Label("Будет выполнена замена буквы диска в пути подключения файловых информационных баз");
-        note.TextAlignment = Avalonia.Media.TextAlignment.Center; panel.Children.Add(note);
-        var framed = new StackPanel { Spacing = 6 };
-        framed.Children.Add(DialogLayout.Label("Файл списка информационных баз"));
-        framed.Children.Add(file);
-        var drives = new Grid { ColumnDefinitions = new("Auto,Auto,Auto,*"), ColumnSpacing = 8, Margin = new Thickness(0, 10, 0, 0) };
+        // The layout of FormReplacingDrive.dfm in the look of the dialogs: the heading, the list under its caption in a group,
+        // then one row «Заменить диск: [C:]  на диск: [ … ]» in the second group.
+        var heading = BackupDialogs.Heading("Замена буквы диска в списке информационных баз", "", typography.DialogSize);
+        var fileRows = DialogLayout.Rows();
+        fileRows.Children.Add(DialogLayout.Above("Файл списка информационных баз", file));
+        var drives = new Grid { ColumnDefinitions = new("Auto,Auto,Auto,*"), ColumnSpacing = 8 };
         void Cell(Control control, int column) { Grid.SetColumn(control, column); drives.Children.Add(control); }
         var fromLabel = DialogLayout.Label("Заменить диск:"); fromLabel.VerticalAlignment = VerticalAlignment.Center;
         var toLabel = DialogLayout.Label("на диск:"); toLabel.VerticalAlignment = VerticalAlignment.Center; toLabel.Margin = new Thickness(16, 0, 0, 0);
         Cell(fromLabel, 0); Cell(from, 1); Cell(toLabel, 2); Cell(to, 3);
-        framed.Children.Add(drives);
-        panel.Children.Add(new Border { BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), Padding = new Thickness(12, 8), Child = framed });
+        var driveRows = DialogLayout.Rows();
+        driveRows.Children.Add(drives);
+        var panel = DialogLayout.Groups(DialogLayout.Group("Список информационных баз", fileRows, typography.DialogSize, line: true),
+            DialogLayout.Group("Заменяемые диски", driveRows, typography.DialogSize, line: true));
         var preview = DialogLayout.Label("");
         panel.Children.Add(preview);
         var error = new TextBlock { Foreground = UiColors.Error, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
@@ -327,7 +333,7 @@ public sealed partial class MainWindow
         });
         apply.IsDefault = true; applyButton = apply; apply.IsEnabled = loadedIndex == file.SelectedIndex;
         buttons.Children.Add(cancel); buttons.Children.Add(apply);
-        dialog.Content = DialogLayout.Frame(panel, buttons, error); typography.ApplyDialog(dialog);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error)); typography.ApplyDialog(dialog);
         if (!await dialog.ShowDialog<bool>(this) || closed) { RestoreListFocus(); return; }
         // Everything the work needs is taken here, on the UI thread, as it was when «Выполнить» was pressed; a later read is ignored.
         generation++;
@@ -364,3 +370,5 @@ public sealed partial class MainWindow
         RestoreListFocus();
     }
 }
+
+

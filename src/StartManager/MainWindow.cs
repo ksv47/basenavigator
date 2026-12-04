@@ -1341,12 +1341,7 @@ public sealed partial class MainWindow : Window
     // The status line trims long text; a launch error is shown in full.
     private async Task ShowLaunchError(string message)
     {
-        var dialog = new Window { Title = "Ошибка запуска", Width = 520, MinWidth = 380, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var text = new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        var ok = Action("Закрыть", dialog.Close); ok.IsDefault = ok.IsCancel = true; buttons.Children.Add(ok);
-        dialog.Content = DialogLayout.Frame(text, buttons); typography.ApplyDialog(dialog);
-        await dialog.ShowDialog(this);
+        await MessageBoxes.Inform(this, typography, "Ошибка запуска", message, "error");
         RestoreListFocus();
     }
     private async void EditSelected()
@@ -1453,22 +1448,16 @@ public sealed partial class MainWindow : Window
         }
         if (Selected() is not { } entry || CommonLocked(entry)) return;
         if (entry.DisallowDelete) { status.Text = $"Удаление информационной базы «{entry.Name}» запрещено в её свойствах («Прочие свойства»)."; return; }
-        var dialog = new Window { Title = "Удаление информационной базы", Width = 500, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var panel = new StackPanel { Spacing = 14 };
-        panel.Children.Add(new TextBlock { Text = "Из списка будет удалена информационная база", TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = entry.Name, FontSize = typography.DialogSize + 4, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(new TextBlock { Text = "Сама база и её файлы останутся на месте.", Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap });
-        // As in the original: «Отмена» on the left, the action on the right.
-        var buttons = new DockPanel();
-        // Enter does not remove: «Отмена» is the default button and has the focus (UI/UX audit).
-        var cancel = Action("Отмена", () => dialog.Close(false)); cancel.IsCancel = cancel.IsDefault = true;
-        var remove = Action("Убрать", () => dialog.Close(true));
-        DockPanel.SetDock(cancel, Dock.Left); DockPanel.SetDock(remove, Dock.Right);
-        cancel.HorizontalAlignment = HorizontalAlignment.Left; remove.HorizontalAlignment = HorizontalAlignment.Right;
-        buttons.Children.Add(cancel); buttons.Children.Add(remove); dialog.Content = DialogLayout.Frame(panel, buttons);
-        typography.ApplyDialog(dialog); dialog.Opened += (_, _) => cancel.Focus();
+        var panel = MessageBoxes.Text(null, ["Из списка будет удалена информационная база"]);
+        var name = MessageBoxes.Paragraph(entry.Name); name.FontSize = typography.DialogSize + 4; name.FontWeight = FontWeight.SemiBold;
+        panel.Children.Add(name);
+        panel.Children.Add(MessageBoxes.Paragraph("Сама база и её файлы останутся на месте.", UiColors.Muted));
         var source = ActivitySource;
-        if (await dialog.ShowDialog<bool>(this) && await Persist(library with { Bases = library.Bases.Where(x => x.Id != entry.Id).ToList() }))
+        // As in the original: «Отмена» on the left, the action on the right; Enter does not remove: «Отмена» is the default button and
+        // has the focus (UI/UX audit).
+        if (await MessageBoxes.Show(this, typography, "Удаление информационной базы", "question", panel,
+                [new MessageBoxes.Choice<bool>("Отмена", false) { Default = true, Cancel = true }, new("Убрать", true)], false, split: true, width: 500)
+            && await Persist(library with { Bases = library.Bases.Where(x => x.Id != entry.Id).ToList() }))
         {
             Refresh();
             // The saved passwords of this list go with the base, the same ID in another list keeps its own; a failure leaves

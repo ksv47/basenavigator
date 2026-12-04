@@ -88,27 +88,21 @@ public sealed partial class MainWindow
         if (await SavePendingProfile()) return true;
         if (closed) return false;
 
-        var dialog = new Window
-        {
-            Title = "Несохранённые локальные настройки", Width = 640, Height = 400,
-            MinWidth = 420, MinHeight = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        var body = new StackPanel { Spacing = 12 };
-        body.Children.Add(new TextBlock { Text = status.Text, TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(new TextBlock
-        {
-            Text = "Можно сохранить отдельную копию текущих настроек. Профиль на диске не будет перезаписан. " +
+        // A message box (group 1 of the remaining windows, 02.12): its height follows the text; the copy is written before it closes.
+        var dialog = MessageBoxes.Create("Несохранённые локальные настройки", 640);
+        var body = MessageBoxes.Text(null, [status.Text ?? "",
+            "Можно сохранить отдельную копию текущих настроек. Профиль на диске не будет перезаписан. " +
                 (closing ? "После записи копии программа закроется." : "После записи копии будут загружены настройки с диска. Повторите нужную команду после обновления."),
-            TextWrapping = TextWrapping.Wrap
-        });
-        body.Children.Add(new TextBlock { Text = "Каталог копии: " + recoveryDirectory, TextWrapping = TextWrapping.Wrap });
-        var error = new TextBlock { Foreground = UiColors.Error, TextWrapping = TextWrapping.Wrap };
+            "Каталог копии: " + recoveryDirectory]);
+        // Shown only when the copy fails: an empty line would leave a gap under the text.
+        var error = new TextBlock { Foreground = UiColors.Error, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        error.PropertyChanged += (_, e) => { if (e.Property == TextBlock.TextProperty) error.IsVisible = !string.IsNullOrEmpty(error.Text); };
         body.Children.Add(error);
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
+        var buttons = MessageBoxes.Centered([]);
         var saving = false;
         var confirming = false;
         dialog.Closing += (_, e) => { if (saving || confirming) e.Cancel = true; };
-        var save = Action("Сохранить копию и продолжить", async () =>
+        var save = SettingsWindow.Command("Сохранить копию и продолжить", async () =>
         {
             if (saving) return;
             saving = true; buttons.IsEnabled = false;
@@ -149,9 +143,9 @@ public sealed partial class MainWindow
             if (saved) dialog.Close(true);
         });
         buttons.Children.Add(save);
-        var cancel = Action("Отмена", () => dialog.Close(false)); cancel.IsCancel = true;
+        var cancel = SettingsWindow.Command("Отмена", () => dialog.Close(false)); cancel.IsCancel = true;
         buttons.Children.Add(cancel);
-        buttons.Children.Add(Action("Продолжить без сохранения", async () =>
+        buttons.Children.Add(SettingsWindow.Command("Продолжить без сохранения", async () =>
         {
             if (saving || confirming) return;
             confirming = true; buttons.IsEnabled = false;
@@ -163,8 +157,8 @@ public sealed partial class MainWindow
             recoveryNotice = "Несохранённые локальные параметры отменены по вашему выбору.";
             dialog.Close(true);
         }));
-        dialog.Content = DialogLayout.Frame(body, buttons);
-        typography.ApplyDialog(dialog);
+        // The focus on «Отмена»: Enter on it changes nothing, as Escape.
+        MessageBoxes.Fill(dialog, typography, "warning", body, buttons, cancel);
         reading = true;
         bool recovered;
         try { recovered = await dialog.ShowDialog<bool>(this); }
@@ -192,25 +186,21 @@ public sealed partial class MainWindow
             return;
         }
         if (closed) return;
-        var dialog = new Window { Title = "Прерванная запись списка", Width = 640, SizeToContent = SizeToContent.Height, MinWidth = 420, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var body = new StackPanel { Spacing = 10 };
-        body.Children.Add(new TextBlock { Text = interrupted.Message, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(DialogLayout.Label("Файл: " + interrupted.PathName));
-        body.Children.Add(DialogLayout.Label(interrupted.BackupMatches
-            ? "«Восстановить из .bak» вернёт список, каким он был до этой записи; последнее изменение придётся повторить. Текущий текст файла сначала сохранится снимком."
-            : "Восстановить автоматически нельзя. «Оставить как есть» снимет отметку. Если список после этого не прочитается, исправьте файл в текстовом редакторе или замените его исправной копией: снимки списка лежат в папке Snapshots рядом с настройками."));
-        body.Children.Add(DialogLayout.Label("«Оставить как есть» — если файл уже исправлен вручную или другой программой: список будет прочитан в текущем виде."));
-        // On a slow share the list may be read while another window is still writing it: the same marker, but no failure.
-        body.Children.Add(DialogLayout.Label("Если этот список сейчас сохраняет другое окно БазоНавигатора, нажмите «Отмена» и через несколько секунд — «Перечитать список баз»."));
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        if (interrupted.BackupMatches) buttons.Children.Add(Action("Восстановить из .bak", () => dialog.Close("restore")));
-        buttons.Children.Add(Action("Оставить как есть", () => dialog.Close("keep")));
-        var cancel = Action("Отмена", () => dialog.Close(null)); cancel.IsCancel = true; buttons.Children.Add(cancel);
-        dialog.Content = DialogLayout.Frame(body, buttons);
-        typography.ApplyDialog(dialog); dialog.Opened += (_, _) => cancel.Focus();
+        var body = MessageBoxes.Text(interrupted.Message, ["Файл: " + interrupted.PathName,
+            interrupted.BackupMatches
+                ? "«Восстановить из .bak» вернёт список, каким он был до этой записи; последнее изменение придётся повторить. Текущий текст файла сначала сохранится снимком."
+                : "Восстановить автоматически нельзя. «Оставить как есть» снимет отметку. Если список после этого не прочитается, исправьте файл в текстовом редакторе или замените его исправной копией: снимки списка лежат в папке Snapshots рядом с настройками.",
+            "«Оставить как есть» — если файл уже исправлен вручную или другой программой: список будет прочитан в текущем виде.",
+            // On a slow share the list may be read while another window is still writing it: the same marker, but no failure.
+            "Если этот список сейчас сохраняет другое окно БазоНавигатора, нажмите «Отмена» и через несколько секунд — «Перечитать список баз»."]);
+        var choices = new List<MessageBoxes.Choice<string?>>();
+        if (interrupted.BackupMatches) choices.Add(new("Восстановить из .bak", "restore"));
+        choices.Add(new("Оставить как есть", "keep"));
+        // «Отмена» has the focus and is the answer of Enter, Escape and «×»: nothing changes on disk.
+        choices.Add(new("Отмена", null) { Default = true, Cancel = true });
         string? choice;
         reading = true;
-        try { choice = await dialog.ShowDialog<string?>(this); }
+        try { choice = await MessageBoxes.Show(this, typography, "Прерванная запись списка", "warning", body, choices, null, width: 640); }
         finally { reading = false; }
         if (choice is null || closed) return;
         var seen = interrupted.Current; var folder = Snapshots; var failedBefore = loadFailed;
@@ -242,25 +232,11 @@ public sealed partial class MainWindow
         status.Text = done + (!reload ? " Откройте список снова." : loadFailed ? " " + status.Text : " " + SourceDescription());
     }
 
-    private Task<bool> ConfirmDiscardPending(Window owner)
-    {
-        var confirmation = new Window
-        {
-            Title = "Отменить несохранённые изменения?", Width = 560, Height = 280,
-            MinWidth = 400, MinHeight = 250, WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        var body = new TextBlock
-            {
-                Text = "Несохранённые локальные параметры, включая индивидуальный клиент и выбор платформы, будут потеряны. " +
-                    "Изменения общего списка .v8i уже записаны и не отменятся. Профиль другого экземпляра не изменится.",
-                TextWrapping = TextWrapping.Wrap
-            };
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        var cancel = Action("Вернуться", () => confirmation.Close(false)); cancel.IsCancel = true;
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(Action("Отменить несохранённые изменения", () => confirmation.Close(true)));
-        confirmation.Content = DialogLayout.Frame(body, buttons);
-        typography.ApplyDialog(confirmation);
-        return confirmation.ShowDialog<bool>(owner);
-    }
+    // A dangerous action, as ConfirmDanger: «Вернуться» on the left has the focus and is the answer of Enter, Escape and «×».
+    private Task<bool> ConfirmDiscardPending(Window owner) =>
+        MessageBoxes.Show(owner, typography, "Отменить несохранённые изменения?", "warning", MessageBoxes.Text(null,
+            ["Несохранённые локальные параметры, включая индивидуальный клиент и выбор платформы, будут потеряны. " +
+                "Изменения общего списка .v8i уже записаны и не отменятся. Профиль другого экземпляра не изменится."]),
+            [new MessageBoxes.Choice<bool>("Вернуться", false) { Default = true, Cancel = true }, new("Отменить несохранённые изменения", true)],
+            false, split: true, width: 560);
 }

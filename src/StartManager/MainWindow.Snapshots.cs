@@ -109,6 +109,8 @@ public sealed partial class MainWindow
         var versionWidth = Math.Ceiling(UiTypography.Measure("Версия", typography.DialogFamily, typography.DialogSize).Width) + 8;
         var list = new ListBox { ItemsSource = items, Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(list, "Снимки списка");
+        // The yellow selection of the main list (step 3v), as the other lists of the dialogs.
+        DialogLayout.YellowSelection(list);
         list.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<ListSnapshot>((item, _) =>
         {
             if (item is null) return new TextBlock();
@@ -143,11 +145,13 @@ public sealed partial class MainWindow
             catch (Exception ex) { Load(); message.Text = LegacyImport.ErrorMessage(ex); }
         });
         var close = Action("Закрыть", () => dialog.Close()); close.IsCancel = true;
+        // The heading of the dialogs (steps 3v, 4): the window names the list whose snapshots these are.
+        var heading = BackupDialogs.Heading("Снимки списка информационных баз", SnapshotSource, typography.DialogSize);
         var tools = new WrapPanel { Orientation = Orientation.Horizontal };
         // As the original's toolbar: «Восстановить», «Просмотр» on the left, «Удалить», «Очистить» on the right; «Создать снимок» is ours.
-        foreach (var button in new[] { restore, view, create }) { button.Margin = new Thickness(0, 0, 6, 6); tools.Children.Add(button); }
+        foreach (var button in new[] { restore, view, create }) { DialogLayout.Flat(button); button.Margin = new Thickness(0, 0, 6, 6); tools.Children.Add(button); }
         var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in new[] { delete, clear }) { button.Margin = new Thickness(6, 0, 0, 6); right.Children.Add(button); }
+        foreach (var button in new[] { delete, clear }) { DialogLayout.Flat(button); button.Margin = new Thickness(6, 0, 0, 6); right.Children.Add(button); }
         var body = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 8 };
         var toolbar = new DockPanel();
         DockPanel.SetDock(right, Dock.Right); toolbar.Children.Add(right); toolbar.Children.Add(tools);
@@ -164,7 +168,7 @@ public sealed partial class MainWindow
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(close);
         dialog.Styles.Add(new Style(s => s.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(6, 3)) } });
-        dialog.Content = DialogLayout.Frame(body, buttons, scrollBody: false);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
         Load();
         await dialog.ShowDialog(this);
@@ -189,7 +193,8 @@ public sealed partial class MainWindow
         var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         var close = Action("Закрыть", () => dialog.Close()); close.IsCancel = close.IsDefault = true; buttons.Children.Add(close);
-        dialog.Content = DialogLayout.Frame(body, buttons);
+        var heading = BackupDialogs.Heading($"Снимок: {item.Description}", $"{item.Created:dd.MM.yyyy HH:mm} · баз: {item.Bases} · {item.Source}", typography.DialogSize);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons));
         typography.ApplyDialog(dialog);
         await dialog.ShowDialog(owner);
     }

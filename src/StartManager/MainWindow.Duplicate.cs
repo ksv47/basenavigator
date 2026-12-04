@@ -1,4 +1,4 @@
-using Avalonia.Automation;
+﻿using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -16,7 +16,7 @@ public sealed partial class MainWindow
         if (loadFailed || reading || bases.SelectedItem is not LibraryRow { Entry: { } entry } || ListLocked() || CommonLocked(entry)) return;
         if (entry.Kind != ConnectionKind.File) { status.Text = "Дублировать можно только файловую базу: серверную копируют средствами кластера 1С."; return; }
         var dialog = new Window { Title = "Дублирование информационной базы", Width = 560, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var name = new TextBox { Text = BaseDuplicate.SuggestName(entry.Name, library.Bases.Select(x => x.Name)) };
         AutomationProperties.SetName(name, "Наименование новой базы");
         string suggested;
@@ -25,26 +25,31 @@ public sealed partial class MainWindow
         var folder = new TextBox { Text = suggested };
         AutomationProperties.SetName(folder, "Каталог новой базы");
         var error = new TextBlock { Foreground = UiColors.Error, TextWrapping = TextWrapping.Wrap };
-        var browse = SettingsWindow.Command("Выбрать каталог…", async () =>
+        // A failing picker (the storage provider, the portal on Linux) is said in the window, which stays usable (Codex full audit 24.10, P2-7).
+        async Task BrowseAsync()
         {
-            // A failing picker (the storage provider, the portal on Linux) is said in the window, which stays usable (Codex full audit 24.10, P2-7).
             try
             {
                 var folders = await dialog.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Каталог новой базы", AllowMultiple = false });
                 if (folders.FirstOrDefault()?.TryGetLocalPath() is { } path) folder.Text = path;
             }
             catch (Exception ex) { AppLog.Warning("base.duplicate.picker_failed", ex); error.Text = "Каталог не выбран: " + LegacyImport.ErrorMessage(ex); }
-        });
-        browse.HorizontalAlignment = HorizontalAlignment.Left;
+        }
         var progress = new ProgressBar { Minimum = 0, Maximum = 1, IsVisible = false, Height = 8 };
-        var state = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = UiColors.Muted };
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(DialogLayout.Field("Исходная база:", DialogLayout.Label(entry.Name + "\n" + entry.Location)));
-        panel.Children.Add(DialogLayout.Field("Наименование:", name));
-        panel.Children.Add(DialogLayout.Field("Каталог новой базы:", folder));
-        panel.Children.Add(browse);
-        panel.Children.Add(DialogLayout.Label("Файлы базы будут скопированы в новый или пустой каталог; в список добавится копия записи со всеми " +
-            "параметрами. Перед копированием завершите все сеансы 1С с этой базой."));
+        var state = new TextBlock { Text = "Копирование ещё не начато.", TextWrapping = TextWrapping.Wrap, Foreground = UiColors.Muted };
+        // The headings of the dialogs (steps 3v, 4): the base whose files are copied above, the fields and the progress in groups.
+        var heading = BackupDialogs.Heading(entry.Name, entry.Location, typography.DialogSize);
+        var fields = DialogLayout.Rows();
+        fields.Children.Add(DialogLayout.Field("Наименование:", name));
+        // The folder as the original's buttoned edit (step 3b): the folder icon and «…» inside the field.
+        DialogLayout.PathBox(folder, "folder", typography.DialogIconSize, "Выбрать каталог новой базы", BrowseAsync);
+        fields.Children.Add(DialogLayout.Field("Каталог новой базы:", folder));
+        fields.Children.Add(DialogLayout.Note("Файлы базы будут скопированы в новый или пустой каталог; в список добавится копия записи со всеми " +
+            "параметрами. Перед копированием завершите все сеансы 1С с этой базой.", typography.DialogSize));
+        var work = DialogLayout.Rows();
+        work.Children.Add(progress); work.Children.Add(state);
+        var page = DialogLayout.Groups(DialogLayout.Group("Новая база", fields, typography.DialogSize, line: true),
+            DialogLayout.Group("Ход работы", work, typography.DialogSize, line: true));
         var buttons = new WrapPanel();
         CancellationTokenSource? copying = null;
         var done = false;
@@ -64,7 +69,7 @@ public sealed partial class MainWindow
             catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
             { error.Text = ex.Message; return; }
             copying = new CancellationTokenSource();
-            name.IsEnabled = folder.IsEnabled = browse.IsEnabled = false;
+            name.IsEnabled = folder.IsEnabled = false;
             foreach (var button in buttons.Children.OfType<Button>()) button.IsEnabled = button.IsCancel;
             progress.IsVisible = true; state.Text = "Подсчёт размера…";
             AppLog.Info("base.duplicate.begin");
@@ -104,7 +109,7 @@ public sealed partial class MainWindow
                 done = ex.Cancelled; copying = ex.Cancelled ? copying : null; progress.IsVisible = false; state.Text = "";
                 var reason = ex.Cancelled ? "Дублирование отменено." : "Копирование не выполнено: " + LegacyImport.ErrorMessage(ex.Reason);
                 error.Text = $"{reason} Незавершённая копия не удалена: {ex.Leftover}. Удалите этот каталог вручную.";
-                name.IsEnabled = folder.IsEnabled = browse.IsEnabled = !ex.Cancelled;
+                name.IsEnabled = folder.IsEnabled = !ex.Cancelled;
                 foreach (var button in buttons.Children.OfType<Button>()) button.IsEnabled = !ex.Cancelled || button.IsCancel;
                 status.Text = error.Text;
             }
@@ -113,7 +118,7 @@ public sealed partial class MainWindow
                 AppLog.Warning("base.duplicate.failed", ex);
                 copying = null; progress.IsVisible = false; state.Text = "";
                 error.Text = LegacyImport.ErrorMessage(ex);
-                name.IsEnabled = folder.IsEnabled = browse.IsEnabled = true;
+                name.IsEnabled = folder.IsEnabled = true;
                 foreach (var button in buttons.Children.OfType<Button>()) button.IsEnabled = true;
             }
         });
@@ -121,11 +126,12 @@ public sealed partial class MainWindow
         var cancel = SettingsWindow.Command("Отмена", () => { if (copying is not null && !done) copying.Cancel(); else dialog.Close(); });
         cancel.IsCancel = true;
         buttons.Children.Add(start); buttons.Children.Add(cancel);
-        panel.Children.Add(progress); panel.Children.Add(state);
-        dialog.Content = DialogLayout.Frame(panel, buttons, error);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(page, buttons, error));
         typography.ApplyDialog(dialog); dialog.Opened += (_, _) => { name.Focus(); name.SelectAll(); };
         await dialog.ShowDialog(this);
         copying?.Dispose();
         RestoreListFocus();
     }
 }
+
+

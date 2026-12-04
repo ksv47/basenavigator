@@ -145,14 +145,17 @@ public sealed partial class MainWindow
         if (!loaded || closed) return;
         var dialog = new Window { Title = "История запусков", Width = 610, Height = 420, MinWidth = 450, MinHeight = 280,
              WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        // The heading of the dialogs (steps 3v, 4): the window names the list whose runs these are.
+        var heading = BackupDialogs.Heading("История запусков", SnapshotSource, typography.DialogSize);
         var sources = HistorySources();
         var items = activity.History.Where(x => sources.Contains(x.Source)).ToList();
         var history = new ListBox { ItemsSource = items.Select(x => $"{x.Time.ToLocalTime():dd.MM.yyyy HH:mm} · {x.Name} · {(x.Designer ? "Конфигуратор" : "Предприятие")}" +
             (!x.PersistentIdentity ? " · нет постоянного ID" : BaseOf(x.Source, x.Id) is null ? " · отсутствует в списке" : "")).ToList() };
         history.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<string>((text, _) => DialogLayout.Label(text ?? ""));
+        // The yellow selection of the main list (step 3v).
+        DialogLayout.YellowSelection(history);
         var panel = new Grid { Margin = new Thickness(12), RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 10 };
-        panel.Children.Add(new TextBlock { Text = items.Count == 0 ? "Для этого списка пока нет запусков." : "Последние запуски из текущего списка", TextWrapping = TextWrapping.Wrap });
-        Put(panel, history, 1);
+        panel.Children.Add(new TextBlock { Text = items.Count == 0 ? "Для этого списка пока нет запусков." : "Последние запуски из текущего списка", TextWrapping = TextWrapping.Wrap });        Put(panel, history, 1);
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         var repeat = Action("Повторить запуск", () =>
         {
@@ -167,7 +170,7 @@ public sealed partial class MainWindow
         var close = Action("Закрыть", dialog.Close); close.IsCancel = true;
         buttons.Children.Add(repeat); buttons.Children.Add(close);
         panel.RowDefinitions = new RowDefinitions("Auto,*"); panel.Margin = new Thickness(0);
-        dialog.Content = DialogLayout.Frame(panel, buttons, scrollBody: false);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
         await dialog.ShowDialog(this);
     }

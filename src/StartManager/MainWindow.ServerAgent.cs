@@ -96,25 +96,13 @@ public sealed partial class MainWindow
     // The original's question (sub_0080FD2C): Yes «Изменить версию на клиенте», No «Продолжить», Cancel «Отмена».
     private async Task<AgentAnswer> AskServerAgent(Version clientVersion, Version serverVersion, string? noChange)
     {
-        var dialog = new Window { Title = "Подтверждение", Width = 560, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        var panel = new StackPanel { Spacing = 10 };
-        panel.Children.Add(new TextBlock { Text = "Отличаются версии платформы клиента и сервера!", FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
-        panel.Children.Add(DialogLayout.Label($"Версия клиента: {clientVersion}"));
-        panel.Children.Add(DialogLayout.Label($"Версия сервера: {serverVersion}"));
-        panel.Children.Add(DialogLayout.Label("Для продолжения выберите действие."));
-        if (noChange is not null) panel.Children.Add(new TextBlock { Text = noChange, TextWrapping = TextWrapping.Wrap, Foreground = UiColors.Muted });
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var change = new Button { Content = "Изменить версию на клиенте", IsEnabled = noChange is null };
-        var go = new Button { Content = "Продолжить" };
-        var cancel = new Button { Content = "Отмена", IsCancel = true };
-        change.Click += (_, _) => dialog.Close(AgentAnswer.ChangeVersion);
-        go.Click += (_, _) => dialog.Close(AgentAnswer.Continue);
-        cancel.Click += (_, _) => dialog.Close(AgentAnswer.Cancel);
-        buttons.Children.Add(change); buttons.Children.Add(go); buttons.Children.Add(cancel);
-        dialog.Content = DialogLayout.Frame(panel, buttons);
-        typography.ApplyDialog(dialog);
-        dialog.Opened += (_, _) => (noChange is null ? change : go).Focus();
-        var answer = await dialog.ShowDialog<AgentAnswer?>(this);
-        return answer ?? AgentAnswer.Cancel;
+        var panel = MessageBoxes.Text("Отличаются версии платформы клиента и сервера!",
+            [$"Версия клиента: {clientVersion}", $"Версия сервера: {serverVersion}", "Для продолжения выберите действие."]);
+        if (noChange is not null) panel.Children.Add(MessageBoxes.Paragraph(noChange, UiColors.Muted));
+        // The focus (and Enter) on the change of the version when it can be made, else on «Продолжить»; «×» and Escape cancel.
+        return await MessageBoxes.Show(this, typography, "Подтверждение", "warning", panel,
+            [new MessageBoxes.Choice<AgentAnswer>("Изменить версию на клиенте", AgentAnswer.ChangeVersion) { Default = noChange is null, Enabled = noChange is null },
+             new("Продолжить", AgentAnswer.Continue) { Default = noChange is not null },
+             new("Отмена", AgentAnswer.Cancel) { Cancel = true }], AgentAnswer.Cancel, width: 560);
     }
 }

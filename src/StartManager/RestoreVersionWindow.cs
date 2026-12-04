@@ -161,33 +161,9 @@ internal static class RestoreVersionWindow
         return await dialog.ShowDialog<SavedVersion?>(owner);
     }
 
-    private static Task Inform(Window owner, UiTypography typography, string text) => Message(owner, typography, text, question: false);
-    private static Task<bool> Ask(Window owner, UiTypography typography, string text) => Message(owner, typography, text, question: true);
-
-    /// <summary>The original's message boxes: «OK», or «Да» (the default) and «Нет» (Escape).</summary>
-    private static async Task<bool> Message(Window owner, UiTypography typography, string text, bool question)
-    {
-        var box = new Window { Title = Title, Width = 420, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false };
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        Button first;
-        if (question)
-        {
-            var yes = SettingsWindow.Command("Да", () => box.Close(true)); yes.IsDefault = true;
-            var no = SettingsWindow.Command("Нет", () => box.Close(false)); no.IsCancel = true;
-            buttons.Children.Add(yes); buttons.Children.Add(no); first = yes;
-        }
-        else
-        {
-            var ok = SettingsWindow.Command("OK", () => box.Close(false)); ok.IsDefault = ok.IsCancel = true;
-            buttons.Children.Add(ok); first = ok;
-        }
-        box.Content = DialogLayout.Frame(DialogLayout.Label(text), buttons);
-        typography.ApplyDialog(box);
-        box.CanResize = false;
-        box.Opened += (_, _) => Dispatcher.UIThread.Post(() => first.Focus(), DispatcherPriority.Input);
-        return await box.ShowDialog<bool>(owner);
-    }
+    private static Task Inform(Window owner, UiTypography typography, string text) => MessageBoxes.Inform(owner, typography, Title, text);
+    /// <summary>The original's questions: «Да» is the answer of Enter, «Нет» that of Escape.</summary>
+    private static Task<bool> Ask(Window owner, UiTypography typography, string text) => MessageBoxes.Ask(owner, typography, Title, text, safeDefault: false);
 
     /// <summary>After the confirmation: the same as the former «Вернуть предыдущую версию» — the helper replaces the files once every
     /// copy of the program has closed, also when a saved copy is running (Codex audit 15.10: it no longer replaces them itself, past

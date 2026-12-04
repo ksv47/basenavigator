@@ -409,13 +409,12 @@ public sealed class App : Application
     }
     private static Window ErrorWindow(string error)
     {
-        var window = new Window { Title = "БазоНавигатор · сообщение", Width = 540, Height = 230,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen };
-        var buttons = new WrapPanel();
-        var close = SettingsWindow.Command("Закрыть", window.Close); close.IsCancel = true;
-        buttons.Children.Add(close);
-        window.Content = DialogLayout.Frame(DialogLayout.Label(error), buttons);
-        UiTypography.Default.ApplyDialog(window);
+        // A message box (group 1 of the remaining windows, 02.12), but the only window of the program: in the task bar, in the middle
+        // of the screen. The profile is not read yet, so the default dialog font.
+        var window = MessageBoxes.Create("БазоНавигатор · сообщение", 540);
+        window.ShowInTaskbar = true; window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var close = SettingsWindow.Command("Закрыть", window.Close); close.IsCancel = close.IsDefault = true;
+        MessageBoxes.Fill(window, UiTypography.Default, "error", MessageBoxes.Text(null, [error]), MessageBoxes.Centered([close]), close);
         return window;
     }
 }

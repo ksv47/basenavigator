@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -435,7 +435,7 @@ public sealed partial class MainWindow
             ? new Window { Title = "Выбор группы", Width = 580, Height = 440, MinWidth = 450, MinHeight = 400, WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 CanMaximize = false, CanMinimize = false }
             : new Window { Title = "Изменение наименования информационной базы", Width = 520, SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner };
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var field = new TextBox { Text = move ? entry.Group : entry.Name };
         AutomationProperties.SetName(field, move ? "Группа базы" : "Наименование базы");
         var panel = new StackPanel { Spacing = 10 };
@@ -565,7 +565,9 @@ public sealed partial class MainWindow
         else
         {
             buttons.Children.Add(cancel); buttons.Children.Add(save);
-            dialog.Content = DialogLayout.Frame(panel, buttons, error);
+            // The white heading of the dialogs (steps 3v, 4) with the base being renamed, so the window names it on every theme.
+            var heading = BackupDialogs.Heading(entry.Name, BaseClipboard.ConnectionString(entry), typography.DialogSize);
+            dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error));
         }
         typography.ApplyDialog(dialog);
         // The minimum grows with the font as the window does, so the tree keeps its rows under a stacked field.
@@ -580,3 +582,4 @@ public sealed partial class MainWindow
         RestoreListFocus();
     }
 }
+

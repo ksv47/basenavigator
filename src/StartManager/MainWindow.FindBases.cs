@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Automation;
@@ -35,12 +35,15 @@ public sealed partial class MainWindow
     // Any text with an ID is accepted: the ID itself, a line of .v8i or the path of a cache folder named by it.
     private async void FindById()
     {
-        var dialog = new Window { Title = "Найти информационную базу по ID", Width = 520, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Window { Title = "Найти информационную базу по ID", Width = 520, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var field = new TextBox { PlaceholderText = "00000000-0000-0000-0000-000000000000" };
         AutomationProperties.SetName(field, "Идентификатор базы");
-        var panel = new StackPanel { Spacing = 10 };
+        var heading = BackupDialogs.Heading("Поиск информационной базы по идентификатору", "", typography.DialogSize);
+        var panel = DialogLayout.Rows();
         panel.Children.Add(DialogLayout.Field("ID:", field));
-        panel.Children.Add(DialogLayout.Label("Можно вставить строку списка .v8i или путь каталога кэша 1С: из текста берётся первый идентификатор."));
+        panel.Children.Add(DialogLayout.Note("Можно вставить строку списка .v8i или путь каталога кэша 1С: из текста берётся первый идентификатор.",
+            typography.DialogSize));
         var error = new TextBlock { Foreground = UiColors.Error, TextWrapping = TextWrapping.Wrap };
         BaseEntry? found = null;
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -56,7 +59,7 @@ public sealed partial class MainWindow
         });
         find.IsDefault = true;
         buttons.Children.Add(cancel); buttons.Children.Add(find);
-        dialog.Content = DialogLayout.Frame(panel, buttons, error); typography.ApplyDialog(dialog);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error)); typography.ApplyDialog(dialog);
         dialog.Opened += (_, _) => field.Focus();
         await dialog.ShowDialog(this);
         if (found is null || closed) { RestoreListFocus(); return; }
@@ -276,3 +279,4 @@ public sealed partial class MainWindow
         RestoreListFocus();
     }
 }
+

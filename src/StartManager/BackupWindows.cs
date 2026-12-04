@@ -18,50 +18,11 @@ internal static class BackupDialogs
 {
     /// <summary>A message with «OK»; <paramref name="error"/> shows the error icon instead of the information one.</summary>
     public static Task Inform(Window owner, UiTypography typography, string title, string text, bool error = false) =>
-        Message(owner, typography, title, text, error ? "error" : "info", false);
+        MessageBoxes.Inform(owner, typography, title, text, error ? "error" : "info");
 
     /// <summary>A question with «Да» and «Нет»; <paramref name="safeDefault"/> makes «Нет» the default answer.</summary>
     public static Task<bool> Ask(Window owner, UiTypography typography, string title, string text, bool safeDefault = true) =>
-        Message(owner, typography, title, text, "question", safeDefault);
-
-    /// <summary>The one message box of the program, as the system ones of the original (step 3v): the icon of its kind on the left,
-    /// the text beside it, the buttons in the middle with no line over them; only «×» in its title.</summary>
-    private static async Task<bool> Message(Window owner, UiTypography typography, string title, string text, string kind, bool safeDefault)
-    {
-        var question = kind == "question";
-        var box = new Window { Title = title, Width = 480, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false, CanMaximize = false, CanMinimize = false };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        Button first;
-        if (question)
-        {
-            var yes = SettingsWindow.Command("Да", () => box.Close(true));
-            var no = SettingsWindow.Command("Нет", () => box.Close(false)); no.IsCancel = true;
-            (safeDefault ? no : yes).IsDefault = true;
-            buttons.Children.Add(yes); buttons.Children.Add(no); first = safeDefault ? no : yes;
-        }
-        else
-        {
-            var ok = SettingsWindow.Command("OK", () => box.Close(false)); ok.IsDefault = ok.IsCancel = true;
-            buttons.Children.Add(ok); first = ok;
-        }
-        foreach (var button in buttons.Children.OfType<Button>()) { button.Margin = default; button.MinWidth = Math.Round(typography.DialogSize * 8); }
-        // Long paths and logs are selectable and scroll inside the box.
-        var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(body, text.Length > 200 ? text[..200] : text);
-        // The icon is 32 at the font 12 (the system size) and grows with the font; its kind is named for a screen reader.
-        // A drawing (and a ContentControl) has no automation element of its own: the icon stands in a Label, which has one, so a screen
-        // reader tells the kind (found by the live check).
-        var icon = new Label { Content = UiIcons.Create(kind, Math.Round(typography.DialogSize * 8 / 3)), Padding = default, VerticalAlignment = VerticalAlignment.Top };
-        AutomationProperties.SetName(icon, kind switch { "question" => "Вопрос", "error" => "Ошибка", _ => "Информация" });
-        var content = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12 };
-        content.Children.Add(icon); Grid.SetColumn(body, 1); content.Children.Add(body);
-        box.Content = DialogLayout.Frame(content, buttons, line: false);
-        typography.ApplyDialog(box);
-        box.CanResize = false;
-        box.Opened += (_, _) => Dispatcher.UIThread.Post(() => first.Focus(), DispatcherPriority.Input);
-        return await box.ShowDialog<bool>(owner);
-    }
+        MessageBoxes.Ask(owner, typography, title, text, safeDefault);
 
     /// <summary>The original's white panel above the fields: a title and, when given, a second line (the folder of the base).</summary>
     public static Border Heading(string title, string detail, double size, bool centered = false)
