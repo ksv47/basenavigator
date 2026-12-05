@@ -14,6 +14,10 @@ internal sealed record UiTypography
     private static readonly Lazy<string[]> Fonts = new(() => FontManager.Current.SystemFonts.Select(x => x.Name)
         .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToArray());
     public static IReadOnlyList<string> InstalledFonts => Fonts.Value;
+    // A monospace face where every platform has one: Avalonia does not expand the fontconfig alias «monospace», so on Linux
+    // the text came in a proportional face and '' looked like " (Linux check of step 3b, Н1); the families of the usual
+    // distributions are named. One list for the ID of the base and the connection string of the new base window.
+    public static readonly FontFamily Monospace = new("Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Ubuntu Mono, Courier New, monospace");
     public required FontFamily Family { get; init; }
     public required FontFamily ListFamily { get; init; }
     public required FontFamily HeaderFamily { get; init; }
@@ -80,7 +84,8 @@ internal sealed record UiTypography
     {
         dialog.FontFamily = DialogFamily; dialog.FontSize = DialogSize;
         dialog.Background = UiColors.Surface; dialog.Foreground = UiColors.Text;
-        dialog.CanResize = true;
+        // The frame stays the window's own decision: a window of the original that is fixed-size (or a message box) sets
+        // CanResize = false in its initializer, and this call used to turn it resizable again (audit of the base windows, F2).
         dialog.Width *= DialogScale(DialogSize);
         if (!dialog.SizeToContent.HasFlag(SizeToContent.Height)) dialog.Height *= DialogScale(DialogSize);
         if (dialog.Content is StackPanel panel)

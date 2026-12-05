@@ -83,7 +83,7 @@ public sealed partial class MainWindow
         var items = new List<Control>
         {
             CommandItem(MainCommand.Snapshots, CurrentState(), ShowSnapshots), new Separator(),
-            Item("Создать снимок списка", async () => await CreateSnapshot("Снимок " + Path.GetFileName(SnapshotSource))),
+            Item("Создать снимок списка", async () => await CreateSnapshot(Path.GetFileName(SnapshotSource))),
         };
         // Only the branches whose list exists; 8.2 and 8.3 take the same file, as in the original.
         foreach (var (branch, path) in branches)
@@ -101,7 +101,8 @@ public sealed partial class MainWindow
     private async void ShowSnapshots()
     {
         if (closed) return;
-        var dialog = new Window { Title = "Снимки списка информационных баз", Width = 720, Height = 460, MinWidth = 420, MinHeight = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var dialog = new Window { Title = "Снимки списка информационных баз", Width = 720, Height = 460, MinWidth = 420, MinHeight = 300, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanMaximize = false, CanMinimize = false };
         var items = new ObservableCollection<ListSnapshot>();
         var message = new TextBlock { Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap };
         var dateWidth = Math.Ceiling(UiTypography.Measure("00.00.0000 00:00:00", typography.DialogFamily, typography.DialogSize).Width) + 8;
@@ -127,7 +128,7 @@ public sealed partial class MainWindow
             catch (Exception ex) { message.Text = LegacyImport.ErrorMessage(ex); }
         }
         ListSnapshot? Chosen() { if (list.SelectedItem is ListSnapshot item) return item; message.Text = "Выберите снимок в списке."; return null; }
-        var create = Action("Создать снимок", async () => { if (await CreateSnapshot("Снимок " + Path.GetFileName(SnapshotSource)) is not null) Load(); });
+        var create = Action("Создать снимок", async () => { if (await CreateSnapshot(Path.GetFileName(SnapshotSource)) is not null) Load(); });
         var view = Action("Просмотр", async () => { if (Chosen() is { } item) await ViewSnapshot(dialog, item); });
         var restore = Action("Восстановить", async () => { if (Chosen() is { } item && await RestoreSnapshot(dialog, item)) dialog.Close(); });
         var delete = Action("Удалить", async () =>
@@ -170,6 +171,9 @@ public sealed partial class MainWindow
         dialog.Styles.Add(new Style(s => s.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(6, 3)) } });
         dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
+        // The second line of the heading (the list whose snapshots these are) stays one line with the path ellipsis (3a audit);
+        // the frame is fixed, as the original's bsDialog with its system menu only (audit D1, decision of the user 05.12).
+        BackupDialogs.KeepSingleLines(dialog); dialog.CanResize = false;
         Load();
         await dialog.ShowDialog(this);
         RestoreListFocus();
@@ -189,13 +193,19 @@ public sealed partial class MainWindow
             if (text.Length == 0) text = "В снимке нет баз.";
         }
         catch (Exception ex) { text = "Снимок не прочитан: " + LegacyImport.ErrorMessage(ex); }
-        var dialog = new Window { Title = $"Снимок: {item.Description} · {item.Created:dd.MM.yyyy HH:mm}", Width = 720, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        // An old or hand-edited catalog entry may have no description: «Снимок: » with a hanging colon is avoided here and in the title.
+        var caption = item.Description.Length > 0 ? $"Снимок: {item.Description}" : "Снимок";
+        var dialog = new Window { Title = $"{caption} · {item.Created:dd.MM.yyyy HH:mm}", Width = 720, Height = 460, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            CanMaximize = false, CanMinimize = false };
         var body = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         var close = Action("Закрыть", () => dialog.Close()); close.IsCancel = close.IsDefault = true; buttons.Children.Add(close);
-        var heading = BackupDialogs.Heading($"Снимок: {item.Description}", $"{item.Created:dd.MM.yyyy HH:mm} · баз: {item.Bases} · {item.Source}", typography.DialogSize);
+        var heading = BackupDialogs.Heading(caption, $"{item.Created:dd.MM.yyyy HH:mm} · баз: {item.Bases} · {item.Source}", typography.DialogSize);
         dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons));
         typography.ApplyDialog(dialog);
+        // The second line of the heading (time, count and source) stays one line with the path ellipsis (3a audit);
+        // the frame is fixed, as the original's bsDialog with its system menu only (audit D1, decision of the user 05.12).
+        BackupDialogs.KeepSingleLines(dialog); dialog.CanResize = false;
         await dialog.ShowDialog(owner);
     }
 

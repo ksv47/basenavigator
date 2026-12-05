@@ -144,7 +144,7 @@ public sealed partial class MainWindow
         finally { EndWriting(failedBefore); }
         if (!loaded || closed) return;
         var dialog = new Window { Title = "История запусков", Width = 610, Height = 420, MinWidth = 450, MinHeight = 280,
-             WindowStartupLocation = WindowStartupLocation.CenterOwner };
+             WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         // The heading of the dialogs (steps 3v, 4): the window names the list whose runs these are.
         var heading = BackupDialogs.Heading("История запусков", SnapshotSource, typography.DialogSize);
         var sources = HistorySources();
@@ -155,7 +155,8 @@ public sealed partial class MainWindow
         // The yellow selection of the main list (step 3v).
         DialogLayout.YellowSelection(history);
         var panel = new Grid { Margin = new Thickness(12), RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 10 };
-        panel.Children.Add(new TextBlock { Text = items.Count == 0 ? "Для этого списка пока нет запусков." : "Последние запуски из текущего списка", TextWrapping = TextWrapping.Wrap });        Put(panel, history, 1);
+        panel.Children.Add(new TextBlock { Text = items.Count == 0 ? "Для этого списка пока нет запусков." : "Последние запуски из текущего списка", TextWrapping = TextWrapping.Wrap });
+        Put(panel, history, 1);
         var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         var repeat = Action("Повторить запуск", () =>
         {
@@ -172,6 +173,9 @@ public sealed partial class MainWindow
         panel.RowDefinitions = new RowDefinitions("Auto,*"); panel.Margin = new Thickness(0);
         dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
+        // The second line of the heading (the list whose runs these are) stays one line with the path ellipsis (3a audit);
+        // the frame is fixed as the other dialogs (audit D1, decision of the user 05.12).
+        BackupDialogs.KeepSingleLines(dialog); dialog.CanResize = false;
         await dialog.ShowDialog(this);
     }
 

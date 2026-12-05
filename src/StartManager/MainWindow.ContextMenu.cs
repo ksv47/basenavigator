@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -570,6 +570,10 @@ public sealed partial class MainWindow
             dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error));
         }
         typography.ApplyDialog(dialog);
+        // The rename window is fixed-size, as the original's «Изменение наименования» (the Linux check, О1 of 06.12).
+        if (!move) dialog.CanResize = false;
+        // The second line of the heading (the connection of the base) stays one line with the path ellipsis, as in the backup windows.
+        BackupDialogs.KeepSingleLines(dialog);
         // The minimum grows with the font as the window does, so the tree keeps its rows under a stacked field.
         if (move) dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);
         dialog.Opened += (_, _) =>
@@ -582,4 +586,3 @@ public sealed partial class MainWindow
         RestoreListFocus();
     }
 }
-

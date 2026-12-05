@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -34,7 +34,7 @@ public sealed partial class MainWindow
             new Separator(),
             // The original's «Снимки ▾»: the snapshots of the list and a new one.
             CommandItem(MainCommand.Snapshots, CurrentState(), ShowSnapshots),
-            Item("Создать снимок списка", ready, async () => await CreateSnapshot("Снимок " + Path.GetFileName(SnapshotSource))),
+            Item("Создать снимок списка", ready, async () => await CreateSnapshot(Path.GetFileName(SnapshotSource))),
         };
         if (OperatingSystem.IsWindows()) { items.Add(new Separator()); items.Add(Item("Заменить букву диска…", changes, ReplaceDriveLetter)); }
         var menu = new MenuItem { Header = MenuHeader("Список информационных баз"), Classes = { "scaled" }, ItemsSource = items };
@@ -202,7 +202,10 @@ public sealed partial class MainWindow
         var run = Action("Выполнить", () => { if (plan is { } p && (p.Bases > 0 || p.GroupMap.Count > 0)) dialog.Close(true); });
         run.IsDefault = true;
         buttons.Children.Add(cancel); buttons.Children.Add(run);
-        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons)); typography.ApplyDialog(dialog);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons));
+        typography.ApplyDialog(dialog);
+        // The second line of the heading (the list file) stays one line; the window is fixed-size, as the report says (3a audit).
+        BackupDialogs.KeepSingleLines(dialog); dialog.CanResize = false;
         if (!await dialog.ShowDialog<bool>(this) || plan is not { } chosen || closed) { RestoreListFocus(); return; }
         // One save; the plan is built again on the list as it is now, in case it changed while the window was open.
         try
@@ -333,7 +336,10 @@ public sealed partial class MainWindow
         });
         apply.IsDefault = true; applyButton = apply; apply.IsEnabled = loadedIndex == file.SelectedIndex;
         buttons.Children.Add(cancel); buttons.Children.Add(apply);
-        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error)); typography.ApplyDialog(dialog);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error));
+        typography.ApplyDialog(dialog);
+        // The window is fixed-size, as the report says (3a audit); its heading has no second line.
+        dialog.CanResize = false;
         if (!await dialog.ShowDialog<bool>(this) || closed) { RestoreListFocus(); return; }
         // Everything the work needs is taken here, on the UI thread, as it was when «Выполнить» was pressed; a later read is ignored.
         generation++;
@@ -370,5 +376,3 @@ public sealed partial class MainWindow
         RestoreListFocus();
     }
 }
-
-

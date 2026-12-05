@@ -1,4 +1,4 @@
-﻿using Avalonia.Automation;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -127,11 +127,14 @@ public sealed partial class MainWindow
         cancel.IsCancel = true;
         buttons.Children.Add(start); buttons.Children.Add(cancel);
         dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(page, buttons, error));
-        typography.ApplyDialog(dialog); dialog.Opened += (_, _) => { name.Focus(); name.SelectAll(); };
+        typography.ApplyDialog(dialog);
+        // The window is fixed-size, as the original's «Дублирование» (the Linux check, О1 of 06.12).
+        dialog.CanResize = false;
+        // The second line of the heading (the folder of the base) stays one line with the path ellipsis, as in the backup windows.
+        BackupDialogs.KeepSingleLines(dialog);
+        dialog.Opened += (_, _) => { name.Focus(); name.SelectAll(); };
         await dialog.ShowDialog(this);
         copying?.Dispose();
         RestoreListFocus();
     }
 }
-
-

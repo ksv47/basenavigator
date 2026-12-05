@@ -1,8 +1,10 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -59,7 +61,10 @@ public sealed partial class MainWindow
         });
         find.IsDefault = true;
         buttons.Children.Add(cancel); buttons.Children.Add(find);
-        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error)); typography.ApplyDialog(dialog);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(panel, buttons, error));
+        typography.ApplyDialog(dialog);
+        // The window is fixed-size, as the report says (3a audit); its heading has no second line.
+        dialog.CanResize = false;
         dialog.Opened += (_, _) => field.Focus();
         await dialog.ShowDialog(this);
         if (found is null || closed) { RestoreListFocus(); return; }
@@ -81,7 +86,9 @@ public sealed partial class MainWindow
     private async void SearchBasesOnComputer()
     {
         if (loadFailed || reading || closed || ListLocked()) return;
-        var dialog = new Window { Title = "Поиск информационных баз", Width = 760, Height = 560, MinWidth = 420, MinHeight = 380, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        // The original's minimum is 658×450; the two groups of the tabs need a little more at our fonts, so the columns do not clip.
+        var dialog = new Window { Title = "Поиск информационных баз", Width = 760, Height = 560, MinWidth = 740, MinHeight = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMaximize = false, CanMinimize = false };
         var roots = new ObservableCollection<string>(BaseFinder.DefaultRoots());
         var results = new ObservableCollection<FoundRow>();
         CancellationTokenSource? running = null;
@@ -90,6 +97,8 @@ public sealed partial class MainWindow
         // «Пути поиска»
         var paths = new ListBox { ItemsSource = roots, Height = 110, Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(paths, "Пути поиска");
+        // The folders as the main list's rows: the yellow selection and rows that follow the dialog font.
+        DialogLayout.YellowSelection(paths);
         var addPath = Action("Добавить…", async () =>
         {
             var folders = await dialog.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Папка для поиска", AllowMultiple = true });
@@ -118,17 +127,42 @@ public sealed partial class MainWindow
         var selectedGroup = (bases.SelectedItem as LibraryRow)?.Group;
         if (!string.IsNullOrEmpty(selectedGroup)) groupChoice.SelectedItem = selectedGroup;
         AutomationProperties.SetName(groupName, "Название новой группы"); AutomationProperties.SetName(groupChoice, "Существующая группа");
-        var rules = new StackPanel { Spacing = 8 };
-        // The original's order: the group, then the version, then «Добавить к имени информационной базы».
-        rules.Children.Add(DialogLayout.Label("Группа размещения подключаемых информационных баз:"));
-        rules.Children.Add(newGroup); rules.Children.Add(groupName);
-        rules.Children.Add(existing); rules.Children.Add(groupChoice);
-        rules.Children.Add(DialogLayout.Field("Версия:", version));
-        rules.Children.Add(DialogLayout.Label("Добавить к имени информационной базы"));
-        rules.Children.Add(names);
+        // The original's «Правила добавления»: the group of the found bases on the left, the version and the name additions
+        // on the right (the same two columns as its radio group and fields).
+        var place = DialogLayout.Rows();
+        place.Children.Add(newGroup); place.Children.Add(groupName); place.Children.Add(existing); place.Children.Add(groupChoice);
+        var placeGroup = DialogLayout.Group("Группа размещения подключаемых информационных баз", place, typography.DialogSize, line: true);
+        var additions = new StackPanel { Spacing = 8 };
+        additions.Children.Add(DialogLayout.Field("Версия:", version));
+        additions.Children.Add(DialogLayout.Group("Добавить к имени информационной базы", names, typography.DialogSize, line: true));
+        var addRow = new Grid { ColumnDefinitions = new("3*,2*"), ColumnSpacing = 18 };
+        addRow.Children.Add(placeGroup); Grid.SetColumn(additions, 1); addRow.Children.Add(additions);
+        var rules = new StackPanel { Spacing = 8 }; rules.Children.Add(addRow);
 
-        // Fluent draws tab headers in a large font; here they follow the dialog font, as the original's page tabs.
-        TabItem Tab(string header, Control content) => new() { Header = header, Content = content, FontSize = typography.DialogSize, MinHeight = 0, Padding = new Thickness(8, 4) };
+        // As the original's TPageControl: square tabs with thin borders, the chosen one white and joined to the white page.
+        // The page frame and the tabs are built here; Fluent's selected pipe is switched off below.
+        TabItem Tab(string header, Control content)
+        {
+            var page = new Border { Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1),
+                Padding = new Thickness(8), Child = content };
+            var item = new TabItem { Header = header, Content = page, FontSize = typography.DialogSize, MinHeight = 0,
+                CornerRadius = new CornerRadius(0) };
+            item.Styles.Add(new Style(s => s.OfType<TabItem>())
+            { Setters = {
+                new Setter(TemplatedControl.BackgroundProperty, UiColors.Surface),
+                new Setter(TemplatedControl.ForegroundProperty, UiColors.Text),
+                new Setter(TemplatedControl.BorderBrushProperty, UiColors.Line),
+                new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1)),
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(9, 4)) } });
+            item.Styles.Add(new Style(s => s.OfType<TabItem>().Class(":selected"))
+            { Setters = {
+                new Setter(TemplatedControl.BackgroundProperty, UiColors.Field),
+                // No bottom border and one pixel more bottom padding: the white tab covers the page's top line under itself,
+                // and both chosen and other tabs keep the same height.
+                new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(1, 1, 1, 0)),
+                new Setter(TemplatedControl.PaddingProperty, new Thickness(9, 4, 9, 5)) } });
+            return item;
+        }
         // «Правила поиска», as the original: the date of the last change and the size of the file.
         var anyDate = new RadioButton { Content = "Любая дата", GroupName = "found-date", IsChecked = true };
         var notLater = new RadioButton { Content = "Не позднее:", GroupName = "found-date" };
@@ -147,17 +181,28 @@ public sealed partial class MainWindow
         var sizeRow = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var control in new Control[] { givenSize, condition, megabytes, DialogLayout.Label("МБ") }) { control.Margin = new Thickness(0, 0, 8, 4); control.VerticalAlignment = VerticalAlignment.Center; sizeRow.Children.Add(control); }
         sizeBox.Children.Add(sizeRow);
-        var searchRules = new StackPanel { Spacing = 12 };
-        searchRules.Children.Add(DialogLayout.Section("Дата изменения файла", dateBox));
-        searchRules.Children.Add(DialogLayout.Section("Размер файла", sizeBox));
+        var dateGroup = DialogLayout.Group("Дата изменения файла", dateBox, typography.DialogSize, line: true);
+        var sizeGroup = DialogLayout.Group("Размер файла", sizeBox, typography.DialogSize, line: true);
+        // Two groups side by side, as the original's radio groups; the right one is the wider (1 : 2).
+        var searchRules = new Grid { ColumnDefinitions = new("1*,2*"), ColumnSpacing = 18 };
+        searchRules.Children.Add(dateGroup); Grid.SetColumn(sizeGroup, 1); searchRules.Children.Add(sizeGroup);
         FoundFilter Filter() => new(notLater.IsChecked == true ? date.SelectedDate : null,
             givenSize.IsChecked == true ? (SizeCondition)(condition.SelectedIndex + 1) : SizeCondition.Any, (double)(megabytes.Value ?? 0));
         var tabs = new TabControl { ItemsSource = new[] { Tab("Пути поиска", pathRow), Tab("Правила поиска", new ScrollViewer { Content = searchRules }),
-            Tab("Правила добавления", new ScrollViewer { Content = rules }) } };
+            Tab("Правила добавления", new ScrollViewer { Content = rules }) }, Padding = new Thickness(0) };
+        // The tabs are laid over the page's top border by one pixel: the white chosen tab covers the line under itself, the
+        // grey tabs keep it with their own bottom borders, and outside the tabs the page frame's line is visible.
+        tabs.Resources["TabControlTopPlacementItemMargin"] = new Thickness(0, 0, 0, -1);
+        tabs.Styles.Add(new Style(s => s.OfType<TabControl>().Template().OfType<ItemsPresenter>().Name("PART_ItemsPresenter"))
+        { Setters = { new Setter(Panel.ZIndexProperty, 1) } });
+        // The pipe's theme style is a pseudoclass style (a trigger), so it is switched off by a style of the same kind.
+        tabs.Styles.Add(new Style(s => s.OfType<TabItem>().Class(":selected").Template().OfType<Border>().Name("PART_SelectedPipe"))
+        { Setters = { new Setter(IsVisibleProperty, false) } });
 
         // Results
         var list = new ListBox { ItemsSource = results, Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(list, "Найденные информационные базы");
+        DialogLayout.YellowSelection(list);
         var sizeWidth = Math.Ceiling(UiTypography.Measure("999,99 МБ", typography.DialogFamily, typography.DialogSize).Width) + 4;
         var dateWidth = Math.Ceiling(UiTypography.Measure("00.00.00", typography.DialogFamily, typography.DialogSize).Width) + 4;
         var checkWidth = Math.Ceiling(typography.DialogSize * 2) + 4;
@@ -183,12 +228,17 @@ public sealed partial class MainWindow
         var progress = new TextBlock { Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap, Text = "Выберите пути и нажмите «Найти». Уже добавленные в список базы не показываются." };
         var checkAll = Action("Включить все", () => { foreach (var row in results) row.Checked = true; list.ItemsSource = null; list.ItemsSource = results; });
         var uncheckAll = Action("Отключить все", () => { foreach (var row in results) row.Checked = false; list.ItemsSource = null; list.ItemsSource = results; });
-        var resultTools = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var button in new[] { checkAll, uncheckAll }) { button.Margin = new Thickness(0, 0, 6, 0); resultTools.Children.Add(button); }
+        var resultTools = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var button in new[] { checkAll, uncheckAll }) { DialogLayout.Flat(button); button.Margin = new Thickness(0, 0, 6, 0); resultTools.Children.Add(button); }
+        // The original's result panel: «Список баз:» and the check-all tools above the list.
+        var resultsBar = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        resultsBar.Children.Add(new TextBlock { Text = "Список баз:", FontWeight = FontWeight.SemiBold, Foreground = UiColors.SectionText,
+            Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center });
+        resultsBar.Children.Add(resultTools);
 
-        var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 8 };
-        body.Children.Add(tabs);
-        Grid.SetRow(resultTools, 1); body.Children.Add(resultTools);
+        var body = new Grid { RowDefinitions = new("Auto,Auto,Auto,*,Auto"), RowSpacing = 8 };
+        Grid.SetRow(tabs, 1); body.Children.Add(tabs);
+        Grid.SetRow(resultsBar, 2); body.Children.Add(resultsBar);
         // As the original's list view: headers «Наименование / Размер / Дата / Папка» over the same columns.
         var header = new Grid { ColumnDefinitions = new($"{checkWidth},2*,{sizeWidth},{dateWidth},3*"), ColumnSpacing = 10, Margin = new Thickness(13, 3, 13, 3) };
         foreach (var (caption, column, right) in new[] { ("Наименование", 1, false), ("Размер", 2, true), ("Дата", 3, false), ("Папка", 4, false) })
@@ -199,10 +249,9 @@ public sealed partial class MainWindow
         var table = new DockPanel();
         var headerFrame = new Border { Child = header, Background = UiColors.Button, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1, 1, 1, 0) };
         DockPanel.SetDock(headerFrame, Dock.Top); table.Children.Add(headerFrame); table.Children.Add(list);
-        Grid.SetRow(table, 2); body.Children.Add(table);
-        Grid.SetRow(progress, 3); body.Children.Add(progress);
+        Grid.SetRow(table, 3); body.Children.Add(table);
+        Grid.SetRow(progress, 4); body.Children.Add(progress);
 
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
         Button? start = null, apply = null;
         start = Action("Найти", async () =>
         {
@@ -268,15 +317,27 @@ public sealed partial class MainWindow
             finally { adding = false; apply.IsEnabled = running is null; }
         });
         var close = Action("Закрыть", () => dialog.Close()); close.IsCancel = true;
-        buttons.Children.Add(start); buttons.Children.Add(apply); buttons.Children.Add(close);
-        foreach (var button in buttons.Children.OfType<Button>()) button.Margin = new Thickness(0, 0, 6, 0);
+        // The original's command bar (tlCommands): «Найти» and «Добавить…» as flat buttons above the tabs; «Закрыть» stays
+        // in the footer as in the other dialogs of the group.
+        var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var button in new[] { start, apply }) { DialogLayout.Flat(button); button.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(button); }
+        Grid.SetRow(toolbar, 0); body.Children.Add(toolbar);
+        var footer = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        footer.Children.Add(close);
         dialog.Closing += (_, e) => { if (adding) e.Cancel = true; else running?.Cancel(); };
         // Compact rows, as the original's list views.
-        dialog.Styles.Add(new Style(s => s.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(6, 2)) } });
-        dialog.Content = DialogLayout.Frame(body, buttons, scrollBody: false);
+        dialog.Styles.Add(new Style(s => s.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(6, 3)) } });
+        // The heading of the dialogs (steps 3v, 4): the window and the list whose bases it searches for.
+        var heading = BackupDialogs.Heading("Поиск информационных баз",
+            library.ListPath.Length > 0 ? library.ListPath : "Список информационных баз не выбран", typography.DialogSize);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, footer, scrollBody: false));
         typography.ApplyDialog(dialog);
+        // The minimum follows the dialog font too: ApplyDialog scales the size, not the limits (audit P4-1 of 06.12).
+        dialog.MinWidth *= UiTypography.DialogScale(typography.DialogSize);
+        dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);
+        // The second line of the heading (the list being searched) stays one line with the path ellipsis, as in the other dialogs.
+        BackupDialogs.KeepSingleLines(dialog);
         await dialog.ShowDialog(this);
         RestoreListFocus();
     }
 }
-

@@ -103,10 +103,8 @@ internal static class NewBaseWindow
         AutomationProperties.SetName(version, "Версия платформы");
         // The string is shown as it goes to 1C (values in single quotes); it is read-only until the pencil opens it. A server base keeps
         // the edited string whole (the DBMS and the database are written there); a file base takes its folder back into the place.
-        // A monospace face where every platform has one: Avalonia does not expand the fontconfig alias «monospace», so on Linux the string
-        // came in DejaVu Sans and '' looked like " (Linux check of step 3b, Н1); the families of the usual distributions are named.
-        var connection = new TextBox { IsReadOnly = true,
-            FontFamily = new FontFamily("Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Ubuntu Mono, Courier New, monospace") };
+        // A monospace face where every platform has one (the lesson of the Linux check of step 3b, Н1 — see UiTypography.Monospace).
+        var connection = new TextBox { IsReadOnly = true, FontFamily = UiTypography.Monospace };
         // As the original's btndtConnectString: on the face of the window with grey text while it only shows the string, a field again
         // once the pencil opens it. Fluent paints the states from these resources, so local colours would not hold under the pointer.
         void ConnectionFace()

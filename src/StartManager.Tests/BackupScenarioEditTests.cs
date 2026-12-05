@@ -273,4 +273,3 @@ public sealed class BackupScenarioEditTests : IDisposable
         Assert.Equal(2, other.Load().Scenarios.Count);
     }
 }
-
