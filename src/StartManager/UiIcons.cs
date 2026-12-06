@@ -119,6 +119,35 @@ internal static class UiIcons
                 // orange-red in the upper half and dark red below.
                 Draw("M3.8,2.8 L12.8,11.8 M12.6,2.8 L3.6,11.8", "#F7806A", width: 2.5);
                 Draw("M8.3,7.3 L12.8,11.8 M8.1,7.3 L3.6,11.8", "#D0473F", width: 2.5); break;
+            // A folder with a red disc and a white cross, as the original's «remove a search path».
+            case "folder-remove":
+                Draw("M0,0 H7 L8,1 V2 H0 Z", "#EAB765", true);
+                Draw("M0,2 h15 v1 h-15 Z", "#C4A26B", true);
+                Draw("M0,3 h15 v1 h-15 Z", "#F0F0F0", true);
+                Draw("M0,4 h15 v10 h-15 Z", "#EAB765", true);
+                canvas.Children.Add(new Ellipse { Width = 10, Height = 10, Fill = Brush.Parse("#EDEDED"), [Canvas.LeftProperty] = 6.5, [Canvas.TopProperty] = 5.2 });
+                canvas.Children.Add(new Ellipse { Width = 8.8, Height = 8.8, Fill = Brush.Parse("#CC4B32"), [Canvas.LeftProperty] = 7.1, [Canvas.TopProperty] = 5.8 });
+                Draw("M9.7,9.2 L13.3,12.8 M13.3,9.2 L9.7,12.8", "#FFFFFF", width: 1.3); break;
+            // The computer of the original's «Найти»: a blue monitor with the list marks, the green and red markers of the
+            // found bases and a grey stand.
+            case "search-computer":
+                Draw("M1.5,1.5 H14.5 V10.5 H1.5 Z", "field", true);
+                Draw("M1.5,1.5 H14.5 V10.5 H1.5 Z", "#3E78B3", width: 1);
+                Draw("M3.5,3.5 H6.5 M3.5,5.5 H5.5 M3.5,7.5 H6.5", "#3E78B3", width: 1);
+                Draw("M8.5,3.5 H10.5 V5.5 H8.5 Z", "#3DA881", true);
+                Draw("M11.5,3.5 H13.5 V5.5 H11.5 Z", "#CC4B32", true);
+                Draw("M6.5,11 h3 v2 h-3 Z M4,13 h8 v1.5 h-8 Z", "#5A5A5A", true); break;
+            // The thick blue arrow of the original's «Добавить в список информационных баз».
+            case "add-to-list":
+                Draw("M1,6 H9 V3.4 L15,8 L9,12.6 V10 H1 Z", "#4A7DB1", true); break;
+            // The checked and the empty box tools of the original's result panel (actCheckAll/actUncheckAll, ImageList 5 and 6).
+            case "check-all":
+                Draw("M2.5,2.5 H13.5 V13.5 H2.5 Z", "#5B8DAF", width: 1.2);
+                Draw("M4,4 H12 V12 H4 Z", "field", true);
+                Draw("M5.5,8 L7.5,10.2 L11.5,5.8", "#4E9A2E", width: 1.6); break;
+            case "uncheck-all":
+                Draw("M2.5,2.5 H13.5 V13.5 H2.5 Z", "#5B8DAF", width: 1.2);
+                Draw("M4,4 H12 V12 H4 Z", "field", true); break;
             case "search":
                 // Grey magnifier of the original search field.
                 Draw("M10.5,6.5 A4,4 0 1 1 2.5,6.5 A4,4 0 1 1 10.5,6.5 Z", "#707070", width: 1.6);

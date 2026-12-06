@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Automation;
@@ -94,6 +95,19 @@ public sealed partial class MainWindow
         CancellationTokenSource? running = null;
         var adding = false;
 
+        // A command of the dialogs with an icon before its caption, as the original's tool buttons; the caption stays the
+        // accessible name, so the window checks and the screen readers find the command by the text they know.
+        TextBlock Face(Button button, string icon, string text, double size)
+        {
+            var face = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 6 };
+            var glyph = UiIcons.Create(icon, size); glyph.VerticalAlignment = VerticalAlignment.Center;
+            var caption = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(caption, 1); face.Children.Add(glyph); face.Children.Add(caption);
+            button.Content = face; button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            AutomationProperties.SetName(button, text);
+            return caption;
+        }
+
         // «Пути поиска»
         var paths = new ListBox { ItemsSource = roots, Height = 110, Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(paths, "Пути поиска");
@@ -105,9 +119,15 @@ public sealed partial class MainWindow
             foreach (var folder in folders) if (folder.TryGetLocalPath() is { } path && !roots.Contains(path)) roots.Add(path);
         });
         var removePath = Action("Удалить", () => { if (paths.SelectedItem is string path) roots.Remove(path); });
+        Face(addPath, "folder-add", "Добавить…", typography.DialogIconSize);
+        Face(removePath, "folder-remove", "Удалить", typography.DialogIconSize);
         var pathButtons = new StackPanel { Spacing = 6 }; pathButtons.Children.Add(addPath); pathButtons.Children.Add(removePath);
+        // The original's folder list (ListViewFolders) has one column, «Папка»: a header over the folders as the results' one.
+        var pathHeader = new Border { Background = UiColors.Button, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1, 1, 1, 0),
+            Child = new TextBlock { Text = "Папка", FontWeight = FontWeight.SemiBold, Margin = new Thickness(7, 3, 7, 3) } };
+        var pathTable = new DockPanel(); DockPanel.SetDock(pathHeader, Dock.Top); pathTable.Children.Add(pathHeader); pathTable.Children.Add(paths);
         var pathRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-        pathRow.Children.Add(paths); Grid.SetColumn(pathButtons, 1); pathRow.Children.Add(pathButtons);
+        pathRow.Children.Add(pathTable); Grid.SetColumn(pathButtons, 1); pathRow.Children.Add(pathButtons);
 
         // «Правила добавления»
         var usePrefix = new CheckBox { Content = "Префикс:", IsChecked = true };
@@ -191,7 +211,10 @@ public sealed partial class MainWindow
         var tabs = new TabControl { ItemsSource = new[] { Tab("Пути поиска", pathRow), Tab("Правила поиска", new ScrollViewer { Content = searchRules }),
             Tab("Правила добавления", new ScrollViewer { Content = rules }) }, Padding = new Thickness(0) };
         // The tabs are laid over the page's top border by one pixel: the white chosen tab covers the line under itself, the
-        // grey tabs keep it with their own bottom borders, and outside the tabs the page frame's line is visible.
+        // grey tabs keep it with their own bottom borders, and outside the tabs the page frame's line is visible. The tab
+        // strip (PART_ItemsPresenter, which the Fluent 12.1.6 template does have) is painted before the page host
+        // (PART_SelectedContentHost), so it needs ZIndex 1 for its one-pixel overlap to stay over the border; the margin
+        // below only creates that overlap. Audit 06.12: the earlier "dead style" remark was wrong (P2-1).
         tabs.Resources["TabControlTopPlacementItemMargin"] = new Thickness(0, 0, 0, -1);
         tabs.Styles.Add(new Style(s => s.OfType<TabControl>().Template().OfType<ItemsPresenter>().Name("PART_ItemsPresenter"))
         { Setters = { new Setter(Panel.ZIndexProperty, 1) } });
@@ -225,18 +248,54 @@ public sealed partial class MainWindow
             AutomationProperties.SetName(check, row.Found.Folder);
             return grid;
         });
-        var progress = new TextBlock { Foreground = UiColors.Muted, TextWrapping = TextWrapping.Wrap, Text = "Выберите пути и нажмите «Найти». Уже добавленные в список базы не показываются." };
-        var checkAll = Action("Включить все", () => { foreach (var row in results) row.Checked = true; list.ItemsSource = null; list.ItemsSource = results; });
-        var uncheckAll = Action("Отключить все", () => { foreach (var row in results) row.Checked = false; list.ItemsSource = null; list.ItemsSource = results; });
-        var resultTools = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var button in new[] { checkAll, uncheckAll }) { DialogLayout.Flat(button); button.Margin = new Thickness(0, 0, 6, 0); resultTools.Children.Add(button); }
-        // The original's result panel: «Список баз:» and the check-all tools above the list.
-        var resultsBar = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        resultsBar.Children.Add(new TextBlock { Text = "Список баз:", FontWeight = FontWeight.SemiBold, Foreground = UiColors.SectionText,
-            Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center });
-        resultsBar.Children.Add(resultTools);
+        // The status bar of the original (StatusBar1): the message of the search, the number of found bases and its time.
+        var statusMessage = new TextBlock { Text = "Нажмите кнопку «Найти» для начала поиска", VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(7, 0, 8, 0), Classes = { "single" } };
+        var statusCount = new TextBlock { Text = "0", VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
+            MinWidth = Math.Round(typography.DialogSize * 4) };
+        var statusTime = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center,
+            MinWidth = Math.Round(typography.DialogSize * 5) };
+        void SetStatus(string text) { statusMessage.Text = text; ToolTip.SetTip(statusMessage, text); }
+        ToolTip.SetTip(statusMessage, "Уже добавленные в список базы в результаты не попадают.");
+        var statusRow = new Grid { ColumnDefinitions = new("*,Auto,Auto") };
+        statusRow.Children.Add(statusMessage); Grid.SetColumn(statusCount, 1); statusRow.Children.Add(statusCount);
+        Grid.SetColumn(statusTime, 2); statusRow.Children.Add(statusTime);
+        var statusBar = new Border { Background = UiColors.Surface, BorderBrush = UiColors.Line, BorderThickness = new Thickness(0, 1, 0, 0),
+            MinHeight = Math.Round(typography.DialogSize * 1.7), Child = statusRow };
+        var watch = new System.Diagnostics.Stopwatch();
 
-        var body = new Grid { RowDefinitions = new("Auto,Auto,Auto,*,Auto"), RowSpacing = 8 };
+        void Redraw() { list.ItemsSource = null; list.ItemsSource = results; }
+        // The original's result panel: the two flat icon tools (actCheckAll/actUncheckAll), «Список баз:» and the list the
+        // found bases are added to (ToolBarResult, Label4 and cbV8iList of FormSearchBases). Our program writes to one list
+        // at a time, so the choice shows that list.
+        Button Tool(string tip, string icon, System.Action run)
+        {
+            var button = new Button { IsEnabled = false };
+            button.Click += (_, _) => run();
+            DialogLayout.Icon(button, icon, tip, typography.DialogIconSize, flat: true);
+            return button;
+        }
+        var checkAll = Tool("Включить все", "check-all", () => { foreach (var row in results) row.Checked = true; Redraw(); });
+        var uncheckAll = Tool("Отключить все", "uncheck-all", () => { foreach (var row in results) row.Checked = false; Redraw(); });
+        results.CollectionChanged += (_, _) =>
+        {
+            checkAll.IsEnabled = uncheckAll.IsEnabled = results.Count > 0;
+            statusCount.Text = results.Count.ToString();
+        };
+        var resultTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        resultTools.Children.Add(checkAll); resultTools.Children.Add(uncheckAll);
+        var targetList = sharedList is not null ? library.ListPath : "Локальный список БазоНавигатора";
+        var listChoice = new ComboBox { ItemsSource = new[] { targetList }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
+            MinWidth = 0, ItemTemplate = DialogLayout.OneLine };
+        AutomationProperties.SetName(listChoice, "Список баз для добавления");
+        ToolTip.SetTip(listChoice, "Список информационных баз, в который добавляются найденные базы");
+        var resultsBar = new Grid { ColumnDefinitions = new("Auto,Auto,*"), ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        resultsBar.Children.Add(resultTools);
+        var listLabel = new TextBlock { Text = "Список баз:", VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(listLabel, 1); resultsBar.Children.Add(listLabel);
+        Grid.SetColumn(listChoice, 2); resultsBar.Children.Add(listChoice);
+
+        var body = new Grid { RowDefinitions = new("Auto,Auto,Auto,*"), RowSpacing = 8 };
         Grid.SetRow(tabs, 1); body.Children.Add(tabs);
         Grid.SetRow(resultsBar, 2); body.Children.Add(resultsBar);
         // As the original's list view: headers «Наименование / Размер / Дата / Папка» over the same columns.
@@ -249,20 +308,24 @@ public sealed partial class MainWindow
         var table = new DockPanel();
         var headerFrame = new Border { Child = header, Background = UiColors.Button, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1, 1, 1, 0) };
         DockPanel.SetDock(headerFrame, Dock.Top); table.Children.Add(headerFrame); table.Children.Add(list);
-        Grid.SetRow(table, 3); body.Children.Add(table);
-        Grid.SetRow(progress, 4); body.Children.Add(progress);
+        // The results and the status bar share the rest of the window, as the list and StatusBar1 of the original.
+        var resultsArea = new Grid { RowDefinitions = new("*,Auto") };
+        resultsArea.Children.Add(table); Grid.SetRow(statusBar, 1); resultsArea.Children.Add(statusBar);
+        Grid.SetRow(resultsArea, 3); body.Children.Add(resultsArea);
 
         Button? start = null, apply = null;
+        TextBlock? startCaption = null;
         start = Action("Найти", async () =>
         {
             if (running is not null) { running.Cancel(); return; }
-            if (roots.Count == 0) { progress.Text = "Добавьте хотя бы одну папку для поиска."; return; }
+            if (roots.Count == 0) { SetStatus("Добавьте хотя бы одну папку для поиска."); return; }
             running = new CancellationTokenSource(); var token = running.Token;
-            start!.Content = "Остановить"; apply!.IsEnabled = false; results.Clear();
+            startCaption!.Text = "Остановить"; AutomationProperties.SetName(start!, "Остановить");
+            apply!.IsEnabled = false; results.Clear(); watch.Restart(); statusTime.Text = ""; SetStatus("Выполняется поиск…");
             var snapshot = library.Bases.ToList(); var folders = roots.ToList(); var filter = Filter();
             var visited = 0; var found = 0;
             var timer = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(300), Avalonia.Threading.DispatcherPriority.Background,
-                (_, _) => progress.Text = $"Поиск… Проверено папок: {Volatile.Read(ref visited)}. Найдено: {found}.");
+                (_, _) => SetStatus($"Выполняется поиск… Проверено папок: {Volatile.Read(ref visited)}. Найдено: {found}."));
             timer.Start();
             try
             {
@@ -275,21 +338,28 @@ public sealed partial class MainWindow
                         Avalonia.Threading.Dispatcher.UIThread.Post(() => { results.Add(new FoundRow(item)); found++; });
                     }
                 }, token);
-                progress.Text = $"Поиск завершён. Проверено папок: {visited}. Найдено новых баз: {results.Count}.";
+                SetStatus($"Поиск завершен. Проверено папок: {visited}.");
             }
-            catch (OperationCanceledException) { progress.Text = $"Поиск остановлен. Проверено папок: {visited}. Найдено новых баз: {results.Count}."; }
-            catch (Exception ex) { progress.Text = "Поиск прерван: " + LegacyImport.ErrorMessage(ex); }
-            finally { timer.Stop(); running = null; start.Content = "Найти"; apply.IsEnabled = true; }
+            catch (OperationCanceledException) { SetStatus($"Поиск остановлен. Проверено папок: {visited}."); }
+            catch (Exception ex) { SetStatus("Поиск прерван: " + LegacyImport.ErrorMessage(ex)); }
+            finally
+            {
+                timer.Stop(); watch.Stop(); running = null;
+                startCaption!.Text = "Найти"; AutomationProperties.SetName(start!, "Найти");
+                apply.IsEnabled = true;
+                statusTime.Text = watch.Elapsed.TotalSeconds.ToString("0.000", CultureInfo.CurrentCulture) + " с";
+            }
         });
+        startCaption = Face(start, "search-computer", "Найти", typography.DialogIconSize);
         apply = Action("Добавить в список информационных баз", async () =>
         {
             if (adding || running is not null) return;
             var chosen = results.Where(x => x.Checked).ToList();
-            if (chosen.Count == 0) { progress.Text = "Отметьте базы, которые нужно добавить."; return; }
+            if (chosen.Count == 0) { SetStatus("Отметьте базы, которые нужно добавить."); return; }
             string group;
             try { group = newGroup.IsChecked == true ? Groups.Normalize(groupName.Text ?? "") : (groupChoice.SelectedItem as string ?? "/") == "/" ? "" : (string)groupChoice.SelectedItem!; }
-            catch (ArgumentException ex) { progress.Text = LegacyImport.ErrorMessage(ex); return; }
-            if (newGroup.IsChecked == true && group.Length == 0) { progress.Text = "Введите название новой группы."; return; }
+            catch (ArgumentException ex) { SetStatus(LegacyImport.ErrorMessage(ex)); return; }
+            if (newGroup.IsChecked == true && group.Length == 0) { SetStatus("Введите название новой группы."); return; }
             var text = usePrefix.IsChecked == true ? prefix.Text ?? "" : "";
             // The list may have changed while searching: a base added meanwhile is not added twice.
             var already = BaseFinder.ListedFolders(library.Bases);
@@ -307,29 +377,32 @@ public sealed partial class MainWindow
                 {
                     foreach (var row in chosen) results.Remove(row);
                     collapsed.Clear(); collapsedSections.Clear(); Refresh(entries[0].Id);
-                    progress.Text = $"Добавлено баз: {entries.Count}." + (chosen.Count > entries.Count ? $" Уже были в списке: {chosen.Count - entries.Count}." : "");
+                    SetStatus($"Добавлено баз: {entries.Count}." + (chosen.Count > entries.Count ? $" Уже были в списке: {chosen.Count - entries.Count}." : ""));
                     status.Text = $"Добавлено найденных баз: {entries.Count}. " + SourceDescription();
                 }
-                else if (entries.Count == 0) progress.Text = "Отмеченные базы уже есть в списке.";
-                else progress.Text = status.Text ?? "Не удалось сохранить.";
+                else if (entries.Count == 0) SetStatus("Отмеченные базы уже есть в списке.");
+                else SetStatus(status.Text ?? "Не удалось сохранить.");
             }
-            catch (ArgumentException ex) { progress.Text = LegacyImport.ErrorMessage(ex); }
+            catch (ArgumentException ex) { SetStatus(LegacyImport.ErrorMessage(ex)); }
             finally { adding = false; apply.IsEnabled = running is null; }
         });
+        Face(apply, "add-to-list", "Добавить в список информационных баз", typography.DialogIconSize);
         var close = Action("Закрыть", () => dialog.Close()); close.IsCancel = true;
-        // The original's command bar (tlCommands): «Найти» and «Добавить…» as flat buttons above the tabs; «Закрыть» stays
-        // in the footer as in the other dialogs of the group.
+        // The original's command bar (tlCommands): «Найти» and «Добавить в список информационных баз» as flat buttons with
+        // their icons above the tabs, a divider between them; «Закрыть» stays in the footer as in the other dialogs.
         var toolbar = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var button in new[] { start, apply }) { DialogLayout.Flat(button); button.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(button); }
+        DialogLayout.Flat(start); start.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(start);
+        toolbar.Children.Add(new Border { Width = 1, Height = Math.Round(typography.DialogSize * 1.5), Background = UiColors.Line,
+            Margin = new Thickness(2, 4, 8, 0), VerticalAlignment = VerticalAlignment.Top });
+        DialogLayout.Flat(apply); apply.Margin = new Thickness(0, 0, 6, 6); toolbar.Children.Add(apply);
         Grid.SetRow(toolbar, 0); body.Children.Add(toolbar);
         var footer = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         footer.Children.Add(close);
         dialog.Closing += (_, e) => { if (adding) e.Cancel = true; else running?.Cancel(); };
         // Compact rows, as the original's list views.
         dialog.Styles.Add(new Style(s => s.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(6, 3)) } });
-        // The heading of the dialogs (steps 3v, 4): the window and the list whose bases it searches for.
-        var heading = BackupDialogs.Heading("Поиск информационных баз",
-            library.ListPath.Length > 0 ? library.ListPath : "Список информационных баз не выбран", typography.DialogSize);
+        // The heading of the dialogs (steps 3v, 4): the window and the list the found bases are added to.
+        var heading = BackupDialogs.Heading("Поиск информационных баз", targetList, typography.DialogSize);
         dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, footer, scrollBody: false));
         typography.ApplyDialog(dialog);
         // The minimum follows the dialog font too: ApplyDialog scales the size, not the limits (audit P4-1 of 06.12).
