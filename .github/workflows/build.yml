@@ -1,5 +1,6 @@
 # Build and tests on Windows and Linux for every push to main and every pull request.
-# The same commands as a local check; nothing is published.
+# Windows runs src/Test.ps1: Core coverage (90% lines / 85% branches) and the headless UI tests.
+# Linux runs the same build and unit tests without coverage. Nothing is published.
 name: Build and test
 
 on:
@@ -22,7 +23,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       DOTNET_NOLOGO: true
       DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -30,8 +31,30 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
-      - name: Build
-        run: dotnet build src/StartManager/StartManager.csproj -c Release
-      - name: Test
+          # The SDK the release is built and tested with locally; the next step pins it for this job as well.
+          dotnet-version: 10.0.401
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+      # global.json is generated here only: the repository has none because the Linux VM builds the release with an SDK
+      # of another feature band. "disable" makes a different SDK in the image fail loudly instead of silently replacing
+      # the pinned one.
+      - name: Pin the SDK version for this job
+        run: dotnet new globaljson --sdk-version 10.0.401 --roll-forward disable --force
+      - name: Build (NuGet audit warnings are errors)
+        run: dotnet build src/StartManager/StartManager.csproj -c Release -warnaserror:NU1901,NU1902,NU1903,NU1904
+      - name: Test, coverage and headless UI tests (Windows)
+        if: runner.os == 'Windows'
+        run: pwsh -NoProfile -File ./src/Test.ps1
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
         run: dotnet test src/StartManager.Tests/StartManager.Tests.csproj -c Release --blame-hang --blame-hang-timeout 3m
+      - name: Vulnerable packages (report)
+        continue-on-error: true
+        run: dotnet list src/StartManager/StartManager.csproj package --vulnerable --include-transitive
+      - name: Upload coverage
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-windows
+          path: src/TestResults/**/coverage.cobertura.xml
+          if-no-files-found: ignore

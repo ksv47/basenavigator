@@ -54,7 +54,8 @@ internal sealed class PlatformEditor : StackPanel
         async Task PickVersion()
         {
             var current = (PlatformArchitecture)architecture.SelectedIndex;
-            if (await PlatformVersionWindow.Show(owner, typography ?? UiTypography.Default, version.Text?.Trim() ?? "", current, [Client.Text ?? ""], branch) is not { } choice) return;
+            if (await PlatformVersionWindow.Show(owner, typography ?? UiTypography.Default, version.Text?.Trim() ?? "", current, [Client.Text ?? ""], branch,
+                branch is not null ? $"Правило ветки {branch}" : "Правило платформы") is not { } choice) return;
             version.Text = choice.Version;
             // «Все» on a release keeps the bitness chosen here; a build or x32/x64 sets its own.
             if (choice.Architecture != PlatformArchitecture.Any) architecture.SelectedIndex = (int)choice.Architecture;

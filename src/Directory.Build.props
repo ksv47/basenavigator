@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    Optional analyzer trial. Normal builds are unchanged; run with
+    -p:BnAnalyzers=true to add the packages and latest analysis level.
+    The packages are PrivateAssets=all and are never shipped.
+  -->
+  <PropertyGroup Condition="'$(BnAnalyzers)' == 'true'">
+    <AnalysisLevel>latest</AnalysisLevel>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(BnAnalyzers)' == 'true'">
+    <PackageReference Include="Roslynator.Analyzers" Version="5.0.1" PrivateAssets="all" />
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.344" PrivateAssets="all" />
+    <PackageReference Include="AsyncFixer" Version="2.1.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

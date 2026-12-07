@@ -262,7 +262,9 @@ internal sealed class SettingsWindow : Window
     internal static Button Command(string text, Action action)
     {
         var button = new Button { Content = Label(text), Padding = new Thickness(10, 4), Margin = new Thickness(0, 0, 6, 0),
-            Background = UiColors.Button, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            Background = UiColors.Button, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center,
+            // As the original's VCL buttons: the caption is centred; Avalonia's ContentControl is left-aligned by default.
+            HorizontalContentAlignment = HorizontalAlignment.Center };
         AutomationProperties.SetName(button, text); button.Click += (_, _) => action(); return button;
     }
 

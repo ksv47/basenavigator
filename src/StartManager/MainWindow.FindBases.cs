@@ -313,6 +313,8 @@ public sealed partial class MainWindow
         resultsArea.Children.Add(table); Grid.SetRow(statusBar, 1); resultsArea.Children.Add(statusBar);
         Grid.SetRow(resultsArea, 3); body.Children.Add(resultsArea);
 
+        // The two handlers use each other's button, so both are assigned after the handlers exist; a click can only come
+        // from the finished dialog, hence the null-forgiving uses inside the handlers.
         Button? start = null, apply = null;
         TextBlock? startCaption = null;
         start = Action("Найти", async () =>
@@ -368,7 +370,7 @@ public sealed partial class MainWindow
                 Name = BaseFinder.Name(x.Found, text, addDate.IsChecked == true), Kind = ConnectionKind.File, Location = x.Found.Folder,
                 Group = group, PlatformVersion = (version.SelectedItem as string)?.Replace("1С:Предприятие ", "") ?? "8.3"
             }).ToList();
-            adding = true; apply.IsEnabled = false;
+            adding = true; apply!.IsEnabled = false;
             try
             {
                 foreach (var entry in entries) entry.Validate();

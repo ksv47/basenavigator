@@ -55,8 +55,8 @@ internal static class RestoreVersionWindow
     private static async Task<SavedVersion?> Show(Window owner, UiTypography typography, IReadOnlyList<SavedVersion> versions, Version current,
         bool currentLight, bool fromSavedCopy, string? note, bool allowed)
     {
-        var dialog = new Window { Title = Title, Width = 587, Height = 421, MinWidth = 380, MinHeight = 260,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        var dialog = new Window { Title = Title, Width = 587, Height = 465, MinWidth = 380, MinHeight = 300,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, CanMinimize = false, CanMaximize = false };
         double TextWidth(string text) => Math.Ceiling(UiTypography.Measure(text, typography.DialogFamily, typography.DialogSize).Width);
         // The headers are semibold: a tenth wider than their regular measure.
         var versionWidth = Math.Max(TextWidth("Версия") * 1.1, versions.Count == 0 ? 0 : versions.Max(x => TextWidth(x.Version.ToString()))) + 16;
@@ -88,6 +88,8 @@ internal static class RestoreVersionWindow
         list.Styles.Add(new Style(x => x.OfType<ListBoxItem>()) { Setters = { new Setter(ListBoxItem.PaddingProperty, new Thickness(0)),
             new Setter(ListBoxItem.MinHeightProperty, 0d) } });
         AutomationProperties.SetName(list, "Сохранённые версии");
+        // The yellow selection of the main list and the compact rows of the dialogs (steps 3v and 4).
+        DialogLayout.YellowSelection(list);
         // Rows take the width of the list (paths shorten in the middle) instead of scrolling sideways under a fixed header.
         ScrollViewer.SetHorizontalScrollBarVisibility(list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         list.ItemsSource = versions.Select(x =>
@@ -146,8 +148,13 @@ internal static class RestoreVersionWindow
             e.Handled = true; await Restore();
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
-        dialog.Content = DialogLayout.Frame(body, buttons, message, scrollBody: false);
+        // The heading of the dialogs (steps 3v, 4); the original has none, the list fills its window. The second line names the
+        // running version, as the restore question does.
+        var heading = BackupDialogs.Heading(Title, $"Текущая версия {current}", typography.DialogSize);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, message, scrollBody: false));
         typography.ApplyDialog(dialog);
+        // The heading's second line stays one line with the path ellipsis.
+        BackupDialogs.KeepSingleLines(dialog);
         close.Margin = restore.Margin = new Thickness(0);
         foreach (var cell in cells) cell.TextWrapping = TextWrapping.NoWrap;
         dialog.MinWidth *= UiTypography.DialogScale(typography.DialogSize); dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);

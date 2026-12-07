@@ -16,12 +16,16 @@ namespace StartManager;
 internal static class PlatformVersionWindow
 {
     /// <param name="family">The branch (8.2) whose rule is chosen: only its versions are shown; null: every family.</param>
+    /// <param name="detail">The second line of the heading: the base or group of «Назначить версию», the rule of the base
+    /// properties; null or empty: no line.</param>
     public static async Task<PlatformVersionChoice?> Show(Window owner, UiTypography typography, string version, PlatformArchitecture architecture,
-        IEnumerable<string> executables, string? family = null)
+        IEnumerable<string> executables, string? family = null, string? detail = null)
     {
         var windows = OperatingSystem.IsWindows();
-        var dialog = new Window { Title = "Выбор версии платформы", Width = 320, Height = 440, MinWidth = 270, MinHeight = 260,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        // As the original's FormSetVersion (BorderIcons = [biMaximize] in the .dfm, but the live window has neither minimize nor
+        // maximize box): the frame is sizeable and the system menu stays.
+        var dialog = new Window { Title = "Выбор версии платформы", Width = 340, Height = 470, MinWidth = 300, MinHeight = 320,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMinimize = false, CanMaximize = false };
         var filter = PlatformBitFilter.All;
         var descending = true;
         IReadOnlyList<PlatformInstallation>? installations = null;
@@ -60,6 +64,8 @@ internal static class PlatformVersionWindow
 
         var tree = new TreeView { Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(tree, "Версия платформы");
+        // The yellow selection of the main list and the compact rows of the dialogs (steps 3v and 4).
+        DialogLayout.YellowSelection(tree); DialogLayout.CompactTree(tree, typography);
         var info = new TextBlock { Foreground = UiColors.Muted, TextTrimming = TextTrimming.PrefixCharacterEllipsis, Text = "Поиск установленных платформ…" };
         var body = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 6 };
         body.Children.Add(top);
@@ -139,8 +145,15 @@ internal static class PlatformVersionWindow
         var apply = SettingsWindow.Command("Применить", Apply); apply.IsDefault = true; apply.FontWeight = FontWeight.Bold;
         var cancel = SettingsWindow.Command("Отмена", () => dialog.Close(null)); cancel.IsCancel = true;
         DockPanel.SetDock(cancel, Dock.Right); buttons.Children.Add(cancel); buttons.Children.Add(apply);
-        dialog.Content = DialogLayout.Frame(body, buttons, scrollBody: false);
+        // The heading of the dialogs (steps 3v, 4); the original shows neither a heading nor a column header of the tree.
+        var heading = BackupDialogs.Heading("Выбор версии платформы", detail ?? "", typography.DialogSize);
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
+        // The minimum follows the dialog font too (as the other dialogs); ApplyDialog scales the size, not the limits.
+        dialog.MinWidth *= UiTypography.DialogScale(typography.DialogSize);
+        dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);
+        // The heading's second line (the base, group or rule) stays one line with the path ellipsis.
+        BackupDialogs.KeepSingleLines(dialog);
         info.TextWrapping = TextWrapping.NoWrap;
         dialog.Opened += async (_, _) =>
         {

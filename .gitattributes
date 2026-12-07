@@ -1,1 +1,4 @@
-*.sh text eol=lf
+# Text is stored with LF on every OS; Windows batch files keep CRLF to run (Git stores them with LF anyway).
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf

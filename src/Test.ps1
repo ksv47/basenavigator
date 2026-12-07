@@ -1,5 +1,6 @@
 # Branch threshold 85% (decision 18.10.2026): UI/platform guard branches are not covered by unit tests; lines stay at 90%.
-param([double]$MinimumLineCoverage = 90, [double]$MinimumBranchCoverage = 85)
+# The headless UI tests run here too on Windows, so this one command is the full local check; elsewhere they are skipped.
+param([double]$MinimumLineCoverage = 90, [double]$MinimumBranchCoverage = 85, [switch]$SkipUiTests)
 $ErrorActionPreference = 'Stop'
 $runDirectory = Join-Path $PSScriptRoot ('TestResults/' + [Guid]::NewGuid().ToString('N'))
 dotnet test (Join-Path $PSScriptRoot 'StartManager.Tests') -c Release '--collect:XPlat Code Coverage' --settings (Join-Path $PSScriptRoot 'coverage.runsettings') --results-directory $runDirectory --nologo
@@ -13,3 +14,9 @@ $branches = [double]::Parse($coverage.coverage.'branch-rate', $culture) * 100
 Write-Host ('Core coverage: lines {0:N2}%, branches {1:N2}%' -f $lines, $branches)
 Write-Host $report.FullName
 if ($lines -lt $MinimumLineCoverage -or $branches -lt $MinimumBranchCoverage) { throw 'Coverage below configured threshold.' }
+if ($SkipUiTests -or $env:OS -ne 'Windows_NT') {
+    Write-Host 'Headless UI tests: skipped (they run on Windows only).'
+    return
+}
+dotnet test (Join-Path $PSScriptRoot 'StartManager.UiTests') -c Release --nologo
+if ($LASTEXITCODE -ne 0) { throw 'UI tests failed.' }

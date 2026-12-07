@@ -81,7 +81,9 @@ public sealed partial class MainWindow
         if (shortHelp is not null) { shortHelp.Activate(); return; }
         shortHelpNotes.Clear();
         var window = new Window { Title = "Краткая справка", Width = 455, Height = 401, MinWidth = 250, MinHeight = 200,
-            WindowStartupLocation = position is null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.Manual, ShowInTaskbar = false };
+            WindowStartupLocation = position is null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.Manual, ShowInTaskbar = false,
+            // The original's FormShortHelp (BorderIcons = [biSystemMenu]): a sizeable frame without minimize and maximize boxes.
+            CanMinimize = false, CanMaximize = false };
         if (position is { } place) window.Position = place;
         var text = new StackPanel { Spacing = 2, Margin = new Thickness(10, 8) };
         foreach (var section in ShortHelp.Sections)
@@ -178,8 +180,8 @@ public sealed partial class MainWindow
         var number = new TextBlock { Text = version.ToString(), Foreground = UiColors.Muted, FontSize = typography.DialogSize * 1.15,
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         Grid.SetColumn(number, 2); heading.Children.Add(number);
-        // The original's white heading between two blue lines.
-        var header = new Border { Background = UiColors.Field, BorderBrush = UiColors.SectionText, BorderThickness = new Thickness(0, 2),
+        // The original's white heading between two blue lines (smFormAbout: Shape2 above, Shape1 below).
+        var header = new Border { Background = UiColors.Field, BorderBrush = UiColors.SectionText, BorderThickness = new Thickness(0, 2, 0, 2),
             Padding = new Thickness(12, 10), Child = heading };
 
         var self = Environment.ProcessPath ?? "";
@@ -271,7 +273,8 @@ public sealed partial class MainWindow
         dialog.Content = root;
         typography.ApplyDialog(dialog);
         ok.Margin = new Thickness(0);
-        dialog.CanResize = false;
+        // The original's smFormAbout is fixed-size (BorderIcons = [], bsSingle): no resize, no minimize and maximize boxes.
+        dialog.CanResize = false; dialog.CanMinimize = false; dialog.CanMaximize = false;
         foreach (var path in paths) { path.TextWrapping = TextWrapping.NoWrap; path.TextTrimming = TextTrimming.PathSegmentEllipsis; }
         number.TextWrapping = TextWrapping.NoWrap;
         // Frame gives every button of the row the width of «OK»: the link keeps the width of its text. Its padding keeps the focus
