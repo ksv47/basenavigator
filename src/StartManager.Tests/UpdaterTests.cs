@@ -699,7 +699,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.False(Directory.Exists(helper));
     }
 
-    [Fact] public void RunLockIsSharedForCopiesAndExclusiveForUpdates()
+    [Fact] public async Task RunLockIsSharedForCopiesAndExclusiveForUpdates()
     {
         using (var first = Updater.Register(app, TimeSpan.FromSeconds(1)))
         using (var second = Updater.Register(app, TimeSpan.FromSeconds(1)))
@@ -718,11 +718,11 @@ public sealed class UpdaterTests : IDisposable
         var holder = Create().TryExclusive()!;
         var release = Task.Run(async () => { await Task.Delay(300); holder.Dispose(); });
         using var late = Updater.Register(app, TimeSpan.FromSeconds(10));
-        release.GetAwaiter().GetResult();
+        await release;
         Assert.True(late.Waited); Assert.False(late.TimedOut); Assert.NotNull(late.Hold);
     }
 
-    [Fact] public void HelperWaitsForEveryRunningCopy()
+    [Fact] public async Task HelperWaitsForEveryRunningCopy()
     {
         Package(Good);
         Create().Stage(Release, Runtime, true);
@@ -732,8 +732,9 @@ public sealed class UpdaterTests : IDisposable
         Assert.False(helper.IsCompleted);
         Assert.Equal("old program", Read(Exe));
         other.Dispose();
-        Assert.True(helper.Wait(TimeSpan.FromSeconds(20)));
-        Assert.Equal(0, helper.Result);
+        var finished = await Task.WhenAny(helper, Task.Delay(TimeSpan.FromSeconds(20)));
+        Assert.Same(helper, finished);
+        Assert.Equal(0, await helper);
         Assert.Equal("new program", Read(Exe));
     }
 
@@ -961,7 +962,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.Equal("new program", Read(Exe));
     }
 
-    [Fact] public void RetryAfterShortLockUsesTheCompletePackage()
+    [Fact] public async Task RetryAfterShortLockUsesTheCompletePackage()
     {
         Package(Good);
         Create().Stage(Release, Runtime, true);
@@ -976,7 +977,7 @@ public sealed class UpdaterTests : IDisposable
             else Directory.Delete(icon, true);
         });
         Assert.Equal(0, Helper());
-        release.Wait();
+        await release;
         Assert.Equal("new program", Read(Exe)); Assert.Equal("new icon", Read("Assets", "basenavigator.png"));
         Assert.Equal("ok 0.2.0.21", Updater.TakeResult(app));
         Assert.Contains("attempt 1", File.ReadAllText(Path.Combine(app, ".update-helper.log")));

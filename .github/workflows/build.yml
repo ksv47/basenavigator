@@ -1,6 +1,6 @@
 # Build and tests on Windows and Linux for every push to main and every pull request.
 # Windows runs src/Test.ps1: Core coverage (90% lines / 85% branches) and the headless UI tests.
-# Linux runs the same build and unit tests without coverage. Nothing is published.
+# Linux runs the same build and unit tests without coverage, plus the headless UI tests. Nothing is published.
 name: Build and test
 
 on:
@@ -48,6 +48,10 @@ jobs:
       - name: Test (Linux)
         if: runner.os == 'Linux'
         run: dotnet test src/StartManager.Tests/StartManager.Tests.csproj -c Release --blame-hang --blame-hang-timeout 3m
+      # The same headless UI tests that Test.ps1 runs on Windows; they need no display (Avalonia.Headless + Skia).
+      - name: Headless UI tests (Linux)
+        if: runner.os == 'Linux'
+        run: dotnet test src/StartManager.UiTests/StartManager.UiTests.csproj -c Release --blame-hang --blame-hang-timeout 3m
       - name: Vulnerable packages (report)
         continue-on-error: true
         run: dotnet list src/StartManager/StartManager.csproj package --vulnerable --include-transitive

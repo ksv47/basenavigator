@@ -341,6 +341,30 @@ public sealed class BackupRunTests : IDisposable
         Assert.True((await RunBackup(BackupRun.Plan(Request(scenario) with { Client = "" }))).Exists);
     }
 
+    [Fact] public async Task TheZipKeepsTheLocalTimeOfAFileAndClampsTheYearsOfTheFormat()
+    {
+        // A ZIP keeps local times from 1980 to 2107: the entry time is the file's local time, out-of-range years are clamped
+        // (BackupRun.ZipTime; the analyzer decision of 07.12.2026: the implicit DateTime→DateTimeOffset conversion is correct here
+        // because the file time is local and the format stores local times).
+        // An even number of seconds: the ZIP format stores two-second units, so an odd second would come back rounded.
+        // 5 March 07:08 is unambiguous in every zone (no daylight-saving transition that day and hour).
+        var kept = new DateTime(2026, 3, 5, 7, 8, 8, DateTimeKind.Local);
+        var early = new DateTime(1975, 5, 5, 12, 0, 0, DateTimeKind.Local);
+        var late = new DateTime(2110, 6, 6, 12, 0, 0, DateTimeKind.Local);
+        File.WriteAllText(Path.Combine(BaseFolder, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(BaseFolder, "b.txt"), "b");
+        File.SetLastWriteTime(Path.Combine(BaseFolder, "a.txt"), kept);
+        File.SetLastWriteTime(Path.Combine(BaseFolder, "b.txt"), late);
+        File.SetLastWriteTime(Path.Combine(BaseFolder, "1Cv8.1CD"), early);
+        var plan = BackupRun.Plan(Request(Scenario(BackupFormat.Zip)) with { Client = "" });
+        var result = await RunBackup(plan);
+        Assert.True(result.Success, result.Message);
+        using var archive = ZipFile.OpenRead(plan.Target);
+        Assert.Equal(kept, archive.GetEntry("a.txt")!.LastWriteTime.DateTime);
+        Assert.Equal(new DateTime(2107, 12, 31, 0, 0, 0), archive.GetEntry("b.txt")!.LastWriteTime.DateTime);
+        Assert.Equal(new DateTime(1980, 1, 1, 0, 0, 0), archive.GetEntry("1Cv8.1CD")!.LastWriteTime.DateTime);
+    }
+
     [Fact] public void VolumeStreamsSeekAcrossVolumeBoundaries()
     {
         var prefix = Path.Combine(root, "tiny.zip");

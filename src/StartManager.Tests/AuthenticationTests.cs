@@ -442,6 +442,7 @@ public sealed class AuthenticationTests : IDisposable
 
     [LinuxFact] public void VaultFilesAreOwnerOnlyOnLinux()
     {
+        if (!OperatingSystem.IsLinux()) return;
         var vault = new PasswordVault(Settings);
         vault.Write(Source, Base, Passwords("secret"));
         vault.Write(Source, Other, Passwords("other"));
