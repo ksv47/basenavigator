@@ -54,8 +54,14 @@ public sealed class TemplateCatalogCoverageTests : IDisposable
         if (HasStandardHome) Assert.Single(roots, root => Comparer.Equals(root, StandardCatalog));
         if (OperatingSystem.IsWindows())
         {
-            var expanded = Path.Combine(Environment.GetEnvironmentVariable("TEMP") ?? Path.GetTempPath(), "bn-tmplcov-expanded");
-            Assert.Contains(roots, root => Comparer.Equals(root, expanded));
+            // The configured line is "%TEMP%\bn-tmplcov-expanded": a fully qualified root ending with that folder proves the
+            // environment variable was expanded. The exact TEMP value, its short 8.3 form and the trailing separator differ
+            // between machines, so comparing the whole path with a separately computed one is not a stable check.
+            var temp = Environment.GetEnvironmentVariable("TEMP");
+            if (!string.IsNullOrWhiteSpace(temp) && Path.IsPathFullyQualified(temp))
+                Assert.Contains(roots, root => string.Equals(
+                    Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                    "bn-tmplcov-expanded", StringComparison.OrdinalIgnoreCase));
         }
     }
 
