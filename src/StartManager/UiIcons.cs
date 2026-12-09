@@ -1,12 +1,45 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using StartManager.Core;
 
 namespace StartManager;
 
 internal static class UiIcons
 {
+    private static Bitmap? programIcon;
+    private static bool programIconRead;
+
+    /// <summary>The program's icon («Assets/basenavigator.png» beside the executable), scaled with the dialog font; the file is
+    /// read once, and a missing file or a broken image leaves the database glyph.</summary>
+    public static Control Program(double size)
+    {
+        if (!programIconRead)
+        {
+            programIconRead = true;
+            try
+            {
+                var path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "basenavigator.png");
+                if (File.Exists(path)) programIcon = new Bitmap(path);
+            }
+            catch (Exception ex) { AppLog.Warning("program.icon.failed", ex); }
+        }
+        // Named for the screen reader and the UI checks: the heading of every dialog starts with it.
+        if (programIcon is not { } source)
+        {
+            var glyph = Create("database", size);
+            AutomationProperties.SetName(glyph, "Значок программы");
+            return glyph;
+        }
+        var image = new Image { Source = source, Width = size, Height = size, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(image, "Значок программы");
+        RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
+        return image;
+    }
+
     // Icons are drawn on a 16×16 grid and scaled with the interface font.
     public static Control Create(string name, double size)
     {

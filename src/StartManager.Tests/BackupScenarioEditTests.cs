@@ -272,4 +272,30 @@ public sealed class BackupScenarioEditTests : IDisposable
         mine.Save(BackupScenarioEdit.Remove(fresh, BackupScenarioSet.ConfigurationId));
         Assert.Equal(2, other.Load().Scenarios.Count);
     }
+
+    [Fact] public void ControlCharactersAreRefusedWhereTheModelRefusesThem()
+    {
+        Assert.Equal(0, BackupScenarioEdit.Problem(Valid() with { Name = "a\nb" }, true)!.Section);
+        Assert.Equal(0, BackupScenarioEdit.Problem(Valid() with { Description = "a\tb" }, true)!.Section);
+        Assert.Equal(2, BackupScenarioEdit.Problem(Valid() with { Folder1 = "a\nb" }, true)!.Section);
+    }
+
+    [Fact] public void TheModelsOwnRefusalsNameTheirSectionAndField()
+    {
+        // A ZIP scenario is checked by the model as it is: an unknown split or compression is reported in «Параметры выгрузки».
+        var split = BackupScenarioEdit.Problem(Valid() with { Format = BackupFormat.Zip, Split = (BackupSplit)9 }, true)!;
+        Assert.Equal(3, split.Section); Assert.Equal(BackupScenarioField.VolumeSize, split.Field);
+        var compression = BackupScenarioEdit.Problem(Valid() with { Format = BackupFormat.Zip, Compression = (BackupCompression)9 }, true)!;
+        Assert.Equal(3, compression.Section); Assert.Equal(BackupScenarioField.VolumeSize, compression.Field);
+        var volume = BackupScenarioEdit.Problem(Valid() with { Format = BackupFormat.Zip, VolumeSize = BackupScenario.MaxVolumeSize + 1 }, true)!;
+        Assert.Equal(3, volume.Section); Assert.Equal(BackupScenarioField.VolumeSize, volume.Field);
+    }
+
+    [Fact] public void PutKeepsUnknownFieldsOfTheGivenScenarioToo()
+    {
+        var set = BackupScenarioSet.Original();
+        var own = new Dictionary<string, JsonElement> { ["Ftp"] = JsonDocument.Parse("\"ftp://x\"").RootElement };
+        var changed = BackupScenarioEdit.Put(set, set.Scenarios[0] with { Name = "Имя", Extra = own });
+        Assert.Same(own, changed.Scenarios[0].Extra);
+    }
 }

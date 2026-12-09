@@ -110,7 +110,6 @@ public sealed partial class MainWindow
 
     private void ToggleFavorite()
         => SetFavorite(removeOnly: false);
-
     private void RemoveFavorite()
         => SetFavorite(removeOnly: true);
 
@@ -128,6 +127,26 @@ public sealed partial class MainWindow
             activity = result.Activity;
             BuildRows(!result.Enabled && shortcut ? "section:Favorites" : selected);
             status.Text = result.Enabled ? "База добавлена в избранное." : "База убрана из избранного.";
+        }
+        catch (Exception ex) { status.Text = "Избранное не сохранено: " + LegacyImport.ErrorMessage(ex); }
+        finally { EndWriting(false); }
+    }
+
+    /// <summary>«Перетащить базу на Избранное»: only adds the mark (the key and the menu toggle it); a base already marked
+    /// says so instead of being removed as the toggle would do.</summary>
+    private async Task AddFavorite(BaseEntry entry)
+    {
+        if (reading || closed) return;
+        if (IsFavorite(entry)) { status.Text = "База уже в избранном."; return; }
+        if (!RequirePersistentIdentity(entry)) return;
+        var source = SourceOf(entry);
+        BeginWriting("Сохранение избранного…");
+        try
+        {
+            var result = await Task.Run(() => activityStore.SetFavorite(source, entry.Id, true));
+            activity = result;
+            BuildRows(entry.Id.ToString());
+            status.Text = "База добавлена в избранное.";
         }
         catch (Exception ex) { status.Text = "Избранное не сохранено: " + LegacyImport.ErrorMessage(ex); }
         finally { EndWriting(false); }

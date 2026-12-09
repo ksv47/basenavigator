@@ -453,4 +453,44 @@ public sealed class V8iTests : IDisposable
         Directory.Delete(PathName + ".writing");
         Assert.Single(new V8iStore(PathName).Load(new()).Bases);
     }
+
+    [Fact] public void ManualOrderIsReadFromEitherSeparatorAndWrittenAsAWholeNumber()
+    {
+        var store = Write("[A]\nConnect=File=\"/tmp/a\";\nID=11111111-1111-1111-1111-111111111111\nOrderInTree=3\nOrderInList=16640\n"
+            + "[B]\nConnect=File=\"/tmp/b\";\nID=22222222-2222-2222-2222-222222222222\nOrderInTree=0,0123456789\n");
+        var library = store.Load(new());
+        Assert.Equal(3d, library.Bases[0].OrderInTree);
+        Assert.Equal(0.0123456789, library.Bases[1].OrderInTree);
+        // A value another program would not parse gives no order, and its line stays in the record as written.
+        var odd = Write("[A]\nConnect=File=\"/tmp/a\";\nID=11111111-1111-1111-1111-111111111111\nOrderInTree=later\n");
+        var parsed = odd.Load(new());
+        Assert.Null(parsed.Bases[0].OrderInTree);
+        odd.Save(parsed with { Bases = [parsed.Bases[0] with { Name = "Renamed" }] });
+        Assert.Contains("OrderInTree=later", File.ReadAllText(PathName));
+        // The order of this program is a whole number; OrderInList is never touched.
+        store = Write("[A]\nConnect=File=\"/tmp/a\";\nID=11111111-1111-1111-1111-111111111111\nOrderInList=16640\n");
+        var single = store.Load(new());
+        store.Save(single with { Bases = [single.Bases[0] with { OrderInTree = 2 }] });
+        var text = File.ReadAllText(PathName);
+        Assert.Contains("OrderInTree=2\n", text);
+        Assert.Contains("OrderInList=16640", text);
+        Assert.Equal(2d, new V8iStore(PathName).Load(new()).Bases[0].OrderInTree);
+    }
+
+    [Fact] public void AnOrderOnlyChangeIsSavedOverAnotherProgramChange()
+    {
+        var store = Write("[A]\nConnect=File=\"/tmp/a\";\nID=11111111-1111-1111-1111-111111111111\n"
+            + "[B]\nConnect=File=\"/tmp/b\";\nID=22222222-2222-2222-2222-222222222222\n");
+        var library = store.Load(new());
+        // Another program adds a record since this window read the list: its change stays, the order of ours is written.
+        File.AppendAllText(PathName, "[C]\r\nConnect=File=\"/tmp/c\";\r\nID=33333333-3333-3333-3333-333333333333\r\n");
+        var next = library with { Bases = [library.Bases[0] with { OrderInTree = 1 }, library.Bases[1] with { OrderInTree = 2 }] };
+        var (rebased, saved) = store.SaveOverExternalChange(next);
+        Assert.NotNull(rebased);
+        Assert.Equal([1d, 2d], saved.Bases.Take(2).Select(x => x.OrderInTree));
+        var text = File.ReadAllText(PathName);
+        Assert.Contains("OrderInTree=1", text); Assert.Contains("OrderInTree=2", text);
+        Assert.Contains("[C]", text);
+    }
 }
+

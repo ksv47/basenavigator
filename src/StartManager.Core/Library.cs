@@ -100,6 +100,10 @@ public sealed record BaseEntry
     public string BackupPrefix { get; init; } = "";
     /// <summary>AppArch= of the .v8i record as a preference (PreferX86/PreferX64), Any without it. Read only, like App=.</summary>
     [JsonIgnore] public PlatformArchitecture ListArchitecture { get; init; }
+    /// <summary>OrderInTree= of the .v8i record: the manual order of the base in its group, as the original keeps it (its
+    /// TreeOrder; smaller is higher, <see cref="ListOrder"/>). Null — the record has no order and the order of the file holds.
+    /// Read from and written to the shared list; a local list keeps it in the profile.</summary>
+    public double? OrderInTree { get; init; }
     public override string ToString() => Name;
 
     public void Validate()
@@ -123,6 +127,7 @@ public sealed record BaseEntry
         if (BackupFolder is null || BackupPrefix is null || BackupFolder.Any(char.IsControl) || BackupPrefix.Any(char.IsControl))
             throw new ArgumentException("Каталог и префикс резервного копирования не должны содержать переносы строк и управляющие символы.");
         Authentication?.Validate();
+        if (OrderInTree is { } order && !double.IsFinite(order)) throw new ArgumentException("Повреждён порядок баз.");
         if (Location.Any(char.IsControl) || Location.Contains('"'))
             throw new ArgumentException("Адрес содержит недопустимые символы.");
         if (Kind == ConnectionKind.Server && (Location.IndexOf('\\') <= 0 || Location.EndsWith('\\')))

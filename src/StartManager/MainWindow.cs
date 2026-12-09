@@ -284,6 +284,12 @@ public sealed partial class MainWindow : Window
         bases.Styles.Add(new Style(s => s.OfType<TextBlock>().Class("section-label")) { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.SectionText) } });
         bases.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class(":selected").Descendant().OfType<TextBlock>())
         { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.SelectedText) } });
+        // The place a dragged row would take: a line above or below the row, or the frame of the group the row goes into.
+        static Style DropMark(string state, Thickness border) => new(s => s.OfType<ListBoxItem>().Class(state).Template().OfType<ContentPresenter>())
+        { Setters = { new Setter(ContentPresenter.BorderBrushProperty, UiColors.Selection), new Setter(ContentPresenter.BorderThicknessProperty, border) } };
+        bases.Styles.Add(DropMark("drop-before", new Thickness(0, 2, 0, 0)));
+        bases.Styles.Add(DropMark("drop-after", new Thickness(0, 0, 0, 2)));
+        bases.Styles.Add(DropMark("drop-into", new Thickness(1)));
         // «Отображать всплывающие подсказки» of the original's style panel: the rows of the list only, the buttons keep theirs.
         ToolTip.SetServiceEnabled(bases, library.Appearance.ListTooltips);
         bases.ItemTemplate = new FuncDataTemplate<LibraryRow>((item, _) =>
@@ -461,6 +467,7 @@ public sealed partial class MainWindow : Window
         search.TextChanged += (_, _) => BuildRows();
         bases.SelectionChanged += (_, _) => ShowDetails();
         AttachListContextMenu();
+        AttachListDragDrop();
         bases.DoubleTapped += (_, e) =>
         {
             var row = (e.Source as Visual)?.GetSelfAndVisualAncestors().OfType<ListBoxItem>().FirstOrDefault();
@@ -678,12 +685,14 @@ public sealed partial class MainWindow : Window
         for (var index = 0; index < ListTitles.Length; index++)
         {
             var (column, title) = ListTitles[index];
+            // With «Сортировать по наименованию» off the name column orders nothing: the bases keep their manual order.
+            var manualName = !library.Appearance.SortByName && column == ListColumn.Name;
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             content.Children.Add(new TextBlock { Text = title, FontSize = typography.ColumnHeaderSize, FontFamily = typography.HeaderFamily,
                 VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             // As the original's sort glyph (traced from its header): a grey #9A9A9A triangle of rows 1, 3, 5, 7 and 9 px, drawn as
             // whole pixels so it stays sharp, about 10 px after the title.
-            if (columns.Sort == column)
+            if (columns.Sort == column && !manualName)
                 content.Children.Add(new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(columns.Descending
                     ? "M0,0 h9 v1 h-1 v1 h-1 v1 h-1 v1 h-1 v1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 v-1 h-1 z"
                     : "M4,0 h1 v1 h1 v1 h1 v1 h1 v1 h1 v1 h-9 v-1 h1 v-1 h1 v-1 h1 v-1 h1 z"),
@@ -693,8 +702,11 @@ public sealed partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = column == ListColumn.Size ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                 VerticalContentAlignment = VerticalAlignment.Center, IsVisible = columns.Visible(column) };
-            var name = $"{title}: сортировать" + (columns.Sort == column ? columns.Descending ? " (по убыванию)" : " (по возрастанию)" : "");
-            AutomationProperties.SetName(cell, name); ToolTip.SetTip(cell, title + " · щелчок — сортировка, правая кнопка — колонки");
+            var name = manualName ? $"{title}: порядок задаётся вручную («Стиль» → «Сортировка списка»)"
+                : $"{title}: сортировать" + (columns.Sort == column ? columns.Descending ? " (по убыванию)" : " (по возрастанию)" : "");
+            AutomationProperties.SetName(cell, name);
+            ToolTip.SetTip(cell, manualName ? "Порядок баз задаётся вручную. Включите «Сортировать по наименованию» в «Стиле», чтобы вернуть сортировку по алфавиту."
+                : title + " · щелчок — сортировка, правая кнопка — колонки");
             cell.Click += (_, _) => ChangeColumns(columns.SortBy(column));
             Grid.SetColumn(cell, index); listHeader.Children.Add(cell);
         }
@@ -771,12 +783,19 @@ public sealed partial class MainWindow : Window
         var shown = ShownBases().ToList();
         var matches = shown.Where(x => BaseSearch.Matches(x, query, searchMode) && PassesPlatformFilter(x)).ToList();
         var groups = Groups.All(library with { Bases = shown });
-        if (columns is { Sort: ListColumn.Name, Descending: true }) groups = [.. groups.AsEnumerable().Reverse()];
-        IEnumerable<BaseEntry> Ordered(IEnumerable<BaseEntry> entries) => columns.Order(entries, id => information.GetValueOrDefault(id));
+        // «Сортировать по наименованию» off: the bases of a group keep their manual order (OrderInTree of the record) instead
+        // of the alphabetical one. The groups themselves stay by name (the original orders its group records too; see the
+        // report of the task); another column of the header still sorts by that column.
+        var manual = !library.Appearance.SortByName && columns.Sort == ListColumn.Name;
+        if (!manual && columns is { Sort: ListColumn.Name, Descending: true }) groups = [.. groups.AsEnumerable().Reverse()];
+        IEnumerable<BaseEntry> Ordered(IEnumerable<BaseEntry> entries) => manual ? ListOrder.Ordered(entries) : columns.Order(entries, id => information.GetValueOrDefault(id));
+        // The favorites are a list of their own: the numbers of the manual order belong to the groups, so that section stays
+        // in the order of the column (the name, unless the header chose another one).
+        IEnumerable<BaseEntry> FavoriteOrder(IEnumerable<BaseEntry> entries) => columns.Order(entries, id => information.GetValueOrDefault(id));
         var rows = new List<LibraryRow>();
         // «Отображать группы сверху» off: as in the original, only under the sort by name the groups and bases of a level are
         // mixed by name; another sort keeps the groups on top.
-        var mixed = !library.Appearance.GroupsOnTop && columns.Sort == ListColumn.Name;
+        var mixed = !manual && !library.Appearance.GroupsOnTop && columns.Sort == ListColumn.Name;
         void Add(string parent, int depth)
         {
             var levelGroups = groups.Where(x => Groups.Parent(x).Equals(parent, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -793,7 +812,7 @@ public sealed partial class MainWindow : Window
         }
         rows.Add(new(null, "", 0, "ИЗБРАННОЕ", LibrarySection.Favorites));
         if (query.Length > 0 || !collapsedSections.Contains(LibrarySection.Favorites))
-            foreach (var entry in Ordered(matches.Where(IsFavorite)))
+            foreach (var entry in FavoriteOrder(matches.Where(IsFavorite)))
                 rows.Add(new(entry, entry.Group, 1, entry.Name, FavoriteShortcut: true));
         rows.Add(new(null, "", 0, $"ИНФОРМАЦИОННЫЕ БАЗЫ  [{shown.Count}]", LibrarySection.All));
         if (query.Length > 0 || !collapsedSections.Contains(LibrarySection.All)) Add("", 1);

@@ -24,7 +24,7 @@ internal static class BackupDialogs
     public static Task<bool> Ask(Window owner, UiTypography typography, string title, string text, bool safeDefault = true) =>
         MessageBoxes.Ask(owner, typography, title, text, safeDefault);
 
-    /// <summary>The original's white panel above the fields: a title and, when given, a second line (the folder of the base).</summary>
+    /// <summary>The original's white panel above the fields: the program's icon, a title and, when given, a second line (the folder of the base).</summary>
     public static Border Heading(string title, string detail, double size, bool centered = false)
     {
         var panel = new StackPanel { Spacing = 3 };
@@ -39,7 +39,12 @@ internal static class BackupDialogs
                 Classes = { "single" } };
             ToolTip.SetTip(line, detail); panel.Children.Add(line);
         }
-        return new Border { Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(12, 8), Child = panel };
+        // The program's icon of the original headings, returned to every dialog on the user's request 09.12: 32 px at the
+        // default dialog font, scaled with it, centred on the title and the second line.
+        var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 14 };
+        row.Children.Add(UiIcons.Program(Math.Round(size * 32 / 13)));
+        Grid.SetColumn(panel, 1); row.Children.Add(panel);
+        return new Border { Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(12, 8), Child = row };
     }
 
     /// <summary>The heading above the frame of the fields and buttons.</summary>

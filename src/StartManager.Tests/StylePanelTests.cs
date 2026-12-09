@@ -17,6 +17,7 @@ public sealed class StylePanelTests : IDisposable
         Assert.Equal(128, settings.SelectionIntensity);
         Assert.True(settings.ListTooltips);
         Assert.True(settings.GroupsOnTop);
+        Assert.True(settings.SortByName);
         // 128 is the selection colour used before the setting existed.
         Assert.Equal("#FFF09B", AppearanceSettings.SelectionColor(false, 128));
         Assert.Equal("#665726", AppearanceSettings.SelectionColor(true, 128));
@@ -41,19 +42,19 @@ public sealed class StylePanelTests : IDisposable
     [Fact] public void SettingsSurviveSaveAndReloadAndResetRestoresThem()
     {
         var store = new LibraryStore(Path.Combine(folder, "settings.json"));
-        var changed = new AppearanceSettings { SelectionIntensity = 200, ListTooltips = false, GroupsOnTop = false };
+        var changed = new AppearanceSettings { SelectionIntensity = 200, ListTooltips = false, GroupsOnTop = false, SortByName = false };
         store.Save(new Library { Appearance = changed });
         var loaded = store.Load().Appearance;
-        Assert.Equal((200d, false, false), (loaded.SelectionIntensity, loaded.ListTooltips, loaded.GroupsOnTop));
+        Assert.Equal((200d, false, false, false), (loaded.SelectionIntensity, loaded.ListTooltips, loaded.GroupsOnTop, loaded.SortByName));
         Assert.Null(loaded.LoadWarning);
         var reset = loaded.Reset();
-        Assert.Equal((128d, true, true), (reset.SelectionIntensity, reset.ListTooltips, reset.GroupsOnTop));
+        Assert.Equal((128d, true, true, true), (reset.SelectionIntensity, reset.ListTooltips, reset.GroupsOnTop, reset.SortByName));
     }
 
     [Fact] public void AnOldProfileWithoutTheSwitchesLoadsTheDefaults()
     {
         var read = JsonSerializer.Deserialize<AppearanceSettings>("""{"Theme":1,"MinimumRowHeight":24}""")!;
-        Assert.Equal((128d, true, true), (read.SelectionIntensity, read.ListTooltips, read.GroupsOnTop));
+        Assert.Equal((128d, true, true, true), (read.SelectionIntensity, read.ListTooltips, read.GroupsOnTop, read.SortByName));
         Assert.Null(read.LoadWarning);
     }
 
@@ -62,11 +63,12 @@ public sealed class StylePanelTests : IDisposable
     [InlineData("""{"SelectionIntensity":"high"}""")]
     [InlineData("""{"ListTooltips":"no"}""")]
     [InlineData("""{"GroupsOnTop":1}""")]
+    [InlineData("""{"SortByName":1}""")]
     [InlineData("""{"SelectionIntensity":128.25,"Theme":7}""")]
     public void AWrongValueFallsBackAndKeepsTheOriginalText(string json)
     {
         var read = JsonSerializer.Deserialize<AppearanceSettings>(json)!;
-        Assert.Equal((128d, true, true), (read.SelectionIntensity, read.ListTooltips, read.GroupsOnTop));
+        Assert.Equal((128d, true, true, true), (read.SelectionIntensity, read.ListTooltips, read.GroupsOnTop, read.SortByName));
         Assert.NotNull(read.LoadWarning);
         // An unrelated save writes back what was there, as for the other cosmetic settings.
         Assert.Equal(JsonDocument.Parse(json).RootElement.GetRawText(), JsonSerializer.Serialize(read));

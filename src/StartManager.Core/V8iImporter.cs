@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using System.Text;
 
 namespace StartManager.Core;
@@ -63,6 +64,7 @@ public static class V8iImporter
                     UseProxy = properties.GetValueOrDefault("UseProxy", "").Trim() switch { "0" => ProxyMode.None, "1" => ProxyMode.Auto, "2" => ProxyMode.Manual, _ => null },
                     ProxyServer = Clean(properties.GetValueOrDefault("ProxyServer", "")), ProxyPort = Clean(properties.GetValueOrDefault("ProxyPort", "")),
                     ProxyUser = Clean(properties.GetValueOrDefault("ProxyUser", "")), ListProxyPassword = Clean(properties.GetValueOrDefault("ProxyPassword", "")) };
+                entry = entry with { OrderInTree = ReadOrder(properties.GetValueOrDefault("OrderInTree", "")) };
                 entry.Validate();
                 if (entries.Any(x => SameConnection(x, entry))) { duplicates++; return; }
                 entries.Add(entry); added++;
@@ -83,6 +85,17 @@ public static class V8iImporter
 
     // A value 1C could not take (a tab inside) is not used; the line itself stays in the list as it is.
     private static string Clean(string value) => value.Any(char.IsControl) ? "" : value;
+
+    /// <summary>OrderInTree= of a record: the separator of the decimal point depends on the locale of the program that wrote
+    /// it (the original uses FloatToStr), so both «.» and «,» are read. Another value gives no order; the line itself stays
+    /// in the record and is preserved.</summary>
+    private static double? ReadOrder(string value)
+    {
+        var text = value.Trim();
+        if (text.Length == 0) return null;
+        text = text.Replace(',', '.');
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) ? number : null;
+    }
 
     // Version is the selection rule of 1CEStart; DefaultVersion is a service field that may name a removed build.
     private static string ReadPlatformVersion(IReadOnlyDictionary<string, string> properties)

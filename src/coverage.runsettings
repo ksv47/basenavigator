@@ -5,6 +5,8 @@
         <Configuration>
           <Format>cobertura,opencover</Format>
           <Include>[StartManager.Core]*</Include>
+          <!-- Source-generated files (RegexGenerator.g.cs and friends) live under obj/; their branches are not our code. -->
+          <ExcludeByFile>**/obj/**</ExcludeByFile>
         </Configuration>
       </DataCollector>
     </DataCollectors>

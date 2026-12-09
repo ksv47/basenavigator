@@ -7,7 +7,7 @@ namespace StartManager.Core;
 // subtree on unrelated saves; only an explicit style save/reset replaces invalid values.
 public sealed class AppearanceJsonConverter : JsonConverter<AppearanceSettings>
 {
-    private static readonly string[] Known = ["Theme", "List", "Interface", "Headers", "Dialogs", "MinimumRowHeight", "SelectionIntensity", "ListTooltips", "GroupsOnTop"];
+    private static readonly string[] Known = ["Theme", "List", "Interface", "Headers", "Dialogs", "MinimumRowHeight", "SelectionIntensity", "ListTooltips", "GroupsOnTop", "SortByName"];
     private static readonly string[] FontKnown = ["Family", "Size"];
     public override bool HandleNull => true;
     public override AppearanceSettings Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -69,7 +69,8 @@ public sealed class AppearanceJsonConverter : JsonConverter<AppearanceSettings>
             Headers = Font("Headers", defaults.Headers), Dialogs = Font("Dialogs", defaults.Dialogs),
             MinimumRowHeight = Number(Property(raw, "MinimumRowHeight"), defaults.MinimumRowHeight, 20, 64),
             SelectionIntensity = Whole(Number(Property(raw, "SelectionIntensity"), defaults.SelectionIntensity, 0, 255), defaults.SelectionIntensity),
-            ListTooltips = Flag("ListTooltips", defaults.ListTooltips), GroupsOnTop = Flag("GroupsOnTop", defaults.GroupsOnTop), Extra = Extra(raw, Known)
+            ListTooltips = Flag("ListTooltips", defaults.ListTooltips), GroupsOnTop = Flag("GroupsOnTop", defaults.GroupsOnTop),
+            SortByName = Flag("SortByName", defaults.SortByName), Extra = Extra(raw, Known)
         };
         return invalid ? result with
         {
@@ -89,6 +90,7 @@ public sealed class AppearanceJsonConverter : JsonConverter<AppearanceSettings>
         writer.WriteNumber("MinimumRowHeight", value.MinimumRowHeight);
         writer.WriteNumber("SelectionIntensity", value.SelectionIntensity);
         writer.WriteBoolean("ListTooltips", value.ListTooltips); writer.WriteBoolean("GroupsOnTop", value.GroupsOnTop);
+        writer.WriteBoolean("SortByName", value.SortByName);
         if (value.Extra is not null)
             foreach (var (name, extra) in value.Extra)
                 if (!Known.Contains(name, StringComparer.OrdinalIgnoreCase)) { writer.WritePropertyName(name); extra.WriteTo(writer); }

@@ -25,4 +25,11 @@ internal static class Headless
             ?? throw new MissingFieldException(target.GetType().FullName, name);
         return (T)field.GetValue(target)!;
     }
+
+    public static void SetField(object target, string name, object? value)
+    {
+        var field = target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new MissingFieldException(target.GetType().FullName, name);
+        field.SetValue(target, value);
+    }
 }

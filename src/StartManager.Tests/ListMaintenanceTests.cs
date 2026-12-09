@@ -116,6 +116,17 @@ public sealed class ListMaintenanceTests : IDisposable
     [Fact] public void ExportGivesANewRecordVersion83() =>
         Assert.Contains("Version=8.3\r\n", ListMaintenance.ToV8i(new Library { Bases = [File(@"C:\test")] }));
 
+    [Fact] public void ExportKeepsTheManualOrderOfTheList()
+    {
+        var first = File(@"C:\bases\a") with { OrderInTree = 2 };
+        var second = File(@"C:\bases\b") with { OrderInTree = 1 };
+        var text = ListMaintenance.ToV8i(new Library { Bases = [first, second] });
+        Assert.Contains("OrderInTree=2\r\n", text);
+        Assert.Contains("OrderInTree=1\r\n", text);
+        var loaded = V8iStore.Read(System.Text.Encoding.UTF8.GetBytes(text));
+        Assert.Equal([2d, 1d], loaded.Bases.Select(x => x.OrderInTree));
+    }
+
     [Fact] public void DriveLetterChangesOnlyFileBasesOnThatDrive()
     {
         var library = new Library { Bases = [File(@"X:\bases\a"), File("x:/bases/b"), File(@"Y:\c"), File(@"\\X:\share"), File("X:"),

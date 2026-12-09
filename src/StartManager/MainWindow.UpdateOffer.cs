@@ -73,25 +73,26 @@ public sealed partial class MainWindow
             return;
         }
         var current = Program.CurrentVersion;
-        var dialog = new Window { Title = UpdateOffer.Title, Width = 556, Height = 347, MinWidth = 380, MinHeight = 280,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
-        var heading = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 12 };
-        heading.Children.Add(ProgramImage(Math.Round(32 * Math.Max(1, typography.DialogSize / 13))));
-        var texts = new StackPanel { Spacing = 6 };
-        texts.Children.Add(new TextBlock { Text = UpdateOffer.Heading, FontWeight = FontWeight.Bold });
-        texts.Children.Add(new TextBlock { Text = UpdateOffer.Message(release.Version, current) });
-        texts.Children.Add(new TextBlock { Text = "Информация о выпуске:", Margin = new Thickness(0, 4, 0, 0) });
-        Grid.SetColumn(texts, 1); heading.Children.Add(texts);
+        // The original's bsDialog: a fixed window, its height by the content (step 3e).
+        var dialog = new Window { Title = UpdateOffer.Title, Width = 556, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
+            CanResize = false, CanMinimize = false, CanMaximize = false };
+        // As the dialogs of steps 3a–3d: the white heading of the original's forms, then the message and the group of the notes.
+        var heading = BackupDialogs.Heading(UpdateOffer.Heading, "", typography.DialogSize);
+        var message = DialogLayout.Label(UpdateOffer.Message(release.Version, current));
         var notes = new TextBox { Text = UpdateOffer.Notes(release.Notes), IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            Background = UiColors.Field, MinHeight = 60 };
+            Background = UiColors.Field, MinHeight = Math.Round(typography.DialogSize * 12) };
         ScrollViewer.SetVerticalScrollBarVisibility(notes, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
-        AutomationProperties.SetName(notes, "Информация о выпуске");
+        AutomationProperties.SetName(notes, "Описание выпуска");
         var stage = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
         var bar = SettingsWindow.UpdateBar();
-        var progressRow = new StackPanel { Spacing = 6 };
+        // The stage and the bar appear together, only while the download runs: an empty line would leave a gap in the offer.
+        var progressRow = new StackPanel { Spacing = 6, IsVisible = false };
         progressRow.Children.Add(stage); progressRow.Children.Add(bar);
-        var body = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 8 };
-        body.Children.Add(heading); Grid.SetRow(notes, 1); body.Children.Add(notes); Grid.SetRow(progressRow, 2); body.Children.Add(progressRow);
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(message);
+        body.Children.Add(DialogLayout.Group("Информация о выпуске", notes, typography.DialogSize, line: true));
+        body.Children.Add(progressRow);
         var buttons = new DockPanel();
         var later = SettingsWindow.Command("Напомнить позже", () => dialog.Close(false)); later.IsCancel = true;
         var keep = library.KeepVersions; var repository = offeredRepository;
@@ -104,7 +105,7 @@ public sealed partial class MainWindow
             using var cancel = new CancellationTokenSource();
             running = cancel; updateDownloading = true;
             later.IsEnabled = false; download.IsEnabled = false;
-            stage.Text = new UpdateProgress(UpdateStage.Downloading).Text; stage.IsVisible = bar.IsVisible = true;
+            stage.Text = new UpdateProgress(UpdateStage.Downloading).Text; stage.IsVisible = bar.IsVisible = progressRow.IsVisible = true;
             var finished = false;
             var progress = new Progress<UpdateProgress>(p => { if (!finished) { stage.Text = p.Text; SettingsWindow.ShowUpdateProgress(bar, p); } });
             try
@@ -132,11 +133,11 @@ public sealed partial class MainWindow
         DockPanel.SetDock(later, Dock.Left); DockPanel.SetDock(download, Dock.Right);
         later.HorizontalAlignment = HorizontalAlignment.Left; download.HorizontalAlignment = HorizontalAlignment.Right;
         buttons.Children.Add(later); buttons.Children.Add(download);
-        dialog.Content = DialogLayout.Frame(body, buttons, scrollBody: false);
+        // The body scrolls instead of the window: the window is fixed and sized to its content, and on a short working area
+        // FitToScreen caps it by MaxHeight — the body then scrolls while the buttons stay in place (audit P3 of 09.12).
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: true));
         typography.ApplyDialog(dialog);
         later.Margin = download.Margin = new Thickness(0);
-        // The smallest window grows with the dialog font as the window itself: the heading and the buttons stay in view.
-        dialog.MinWidth *= UiTypography.DialogScale(typography.DialogSize); dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);
         dialog.Opened += (_, _) => download.Focus();
         updateOfferOpen = true;
         try { await dialog.ShowDialog<bool>(this); }

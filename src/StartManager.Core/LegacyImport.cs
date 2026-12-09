@@ -91,7 +91,7 @@ public static class LegacyImport
         // Reuse the established v8i parser, including ID/group validation, in memory: no copy of the list is written.
         var incoming = V8iStore.Read(list, out var listWarnings);
         notices.AddRange(listWarnings);
-        var supported = new HashSet<string>(["ID", "Connect", "Folder", "Version", "DefaultVersion", "WA"], StringComparer.OrdinalIgnoreCase);
+        var supported = new HashSet<string>(["ID", "Connect", "Folder", "Version", "DefaultVersion", "WA", "OrderInTree"], StringComparer.OrdinalIgnoreCase);
         Unsupported("Список", listSections.SelectMany(x => x.Values.Keys).Where(x => !supported.Contains(x)), notices);
         foreach (var section in listSections.Where(x => x.Values.ContainsKey("Connect")))
         {
@@ -229,13 +229,28 @@ public static class LegacyImport
                             height = Math.Clamp(pixels, 20, 64);
                             notices.Add($"Минимальная высота строки: {pixels} → {height}; фактическая высота учитывает шрифт.");
                         }
+                        // «Сортировать по наименованию» (chkSortByAlfa of the original's style panel): off keeps the manual order.
+                        var sortByName = appearance.SortByName;
+                        if (values.TryGetValue("SortByAlfa", out var sorting))
+                        {
+                            // ReadBool of the original knows 1/0 and true/false; another text is no choice: the value is
+                            // kept as it is and named among the not transferred settings instead of guessing manual order.
+                            if (sorting is "1" or "0" || sorting.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                                sorting.Equals("false", StringComparison.OrdinalIgnoreCase))
+                            {
+                                sortByName = Enabled(sorting);
+                                notices.Add(sortByName ? "Сортировка списка: по наименованию." : "Сортировка списка: ручной порядок баз (как в оригинале после отключения сортировки по наименованию).");
+                            }
+                            else notices.Add("Некорректный SortByAlfa в config.sme: сортировка списка оставлена как есть.");
+                        }
                         if (appearance.UnrecognizedSource is not null) notices.Add("Выбранный импорт оформления заменит ранее неподдерживаемый профиль оформления.");
-                        var importedAppearance = appearance with { List = appearance.List with { Family = family, Size = size }, MinimumRowHeight = height, UnrecognizedSource = null, LoadWarning = null };
+                        var importedAppearance = appearance with { List = appearance.List with { Family = family, Size = size }, MinimumRowHeight = height,
+                            SortByName = sortByName, UnrecognizedSource = null, LoadWarning = null };
                         importedAppearance.Validate();
                         appearance = importedAppearance;
                         Unsupported("Оформление", sections.SelectMany(s => s.Values.Keys.Where(k =>
                             !s.Name.Equals("Environment", StringComparison.OrdinalIgnoreCase) ||
-                            !new[] { "FontName", "FontSize", "DefNodeHeight" }.Contains(k, StringComparer.OrdinalIgnoreCase)).Select(k => s.Name + "/" + k)), notices);
+                            !new[] { "FontName", "FontSize", "DefNodeHeight", "SortByAlfa" }.Contains(k, StringComparer.OrdinalIgnoreCase)).Select(k => s.Name + "/" + k)), notices);
                     }
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or DecoderFallbackException)

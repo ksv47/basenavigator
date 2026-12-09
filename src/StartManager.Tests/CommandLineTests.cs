@@ -115,6 +115,51 @@ public sealed class CommandLineTests : IDisposable
             Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(["--uninstall-desktop", "--install-desktop"])).Message);
     }
 
+    [Fact] public void LaunchRequestNeedsABase()
+    {
+        Assert.Throws<InvalidOperationException>(() => DiagnosticArguments.Parse([]).LaunchRequest());
+    }
+
+    [Theory]
+    [InlineData("0.4.1", "0.4.1.0")]
+    [InlineData("0.4.1.2", "0.4.1.2")]
+    public void RollbackTakesAnOptionalArchivedVersion(string value, string expected)
+    {
+        var options = DiagnosticArguments.Parse(["--rollback", value]);
+        Assert.Equal(UpdateCommand.Rollback, options.Update);
+        Assert.Equal(expected, options.RollbackVersion!.ToString());
+        Assert.Equal("", options.SettingsPath);
+    }
+
+    [Fact] public void RollbackWithoutAVersionRestoresTheNewestOne()
+    {
+        var options = DiagnosticArguments.Parse(["--rollback"]);
+        Assert.Equal(UpdateCommand.Rollback, options.Update);
+        Assert.Null(options.RollbackVersion);
+        Assert.Contains("номер сохранённой версии",
+            Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(["--rollback", "не версия"])).Message);
+    }
+
+    [Fact] public void ModeNeedsALaunchAndAValueItKnows()
+    {
+        Assert.Contains("только вместе с --launch",
+            Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(["--mode", "enterprise"])).Message);
+        Assert.Contains("enterprise или designer",
+            Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(["--launch", Guid.NewGuid().ToString(), "--mode", "other"])).Message);
+        Assert.False(DiagnosticArguments.Parse(["--launch", Guid.NewGuid().ToString(), "--mode", "enterprise"]).Designer);
+    }
+
+    [Fact] public void SettingsMustNameAFileNotAFolder()
+    {
+        Assert.Contains("а не к каталогу",
+            Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(["--settings", Path.Combine(root, "..")])).Message);
+        var drive = Path.GetPathRoot(Path.GetFullPath(root))!;
+        Assert.Contains("а не к каталогу",
+            Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(["--settings", drive])).Message);
+        var file = Path.Combine(root, "profile.json");
+        Assert.Equal(file, DiagnosticArguments.Parse(["--settings", file]).SettingsPath);
+    }
+
     [Fact] public void HelpDescribesDesktopCommands()
     {
         Assert.Contains("BaseNavigator --install-desktop | --uninstall-desktop", CommandLineHelp.Text);

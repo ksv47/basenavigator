@@ -1,6 +1,7 @@
-# Branch threshold 85% (decision 18.10.2026): UI/platform guard branches are not covered by unit tests; lines stay at 90%.
+# Branch threshold 90% again (decision 09.12.2026, plan item 19): the generated RegexGenerator.g.cs is excluded from the count
+# (coverage.runsettings), the remaining gaps are platform-only arms (Linux code measured on Windows) and unreachable guards.
 # The headless UI tests run here too on Windows, so this one command is the full local check; elsewhere they are skipped.
-param([double]$MinimumLineCoverage = 90, [double]$MinimumBranchCoverage = 85, [switch]$SkipUiTests)
+param([double]$MinimumLineCoverage = 90, [double]$MinimumBranchCoverage = 90, [switch]$SkipUiTests)
 $ErrorActionPreference = 'Stop'
 $runDirectory = Join-Path $PSScriptRoot ('TestResults/' + [Guid]::NewGuid().ToString('N'))
 dotnet test (Join-Path $PSScriptRoot 'StartManager.Tests') -c Release '--collect:XPlat Code Coverage' --settings (Join-Path $PSScriptRoot 'coverage.runsettings') --results-directory $runDirectory --nologo

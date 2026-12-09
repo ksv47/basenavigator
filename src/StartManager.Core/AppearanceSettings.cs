@@ -43,6 +43,9 @@ public sealed record AppearanceSettings
     public bool ListTooltips { get; init; } = true;
     /// <summary>«Отображать группы сверху» (GroupsShowTop): off mixes groups and bases of a level by name.</summary>
     public bool GroupsOnTop { get; init; } = true;
+    /// <summary>«Сортировать по наименованию» (SortByAlfa of the original's style panel and config.sme, true by default):
+    /// off keeps the bases of a group in their manual order (OrderInTree of the .v8i record, ListOrder).</summary>
+    public bool SortByName { get; init; } = true;
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
     [JsonIgnore] public JsonElement? UnrecognizedSource { get; init; }
     [JsonIgnore] public string? LoadWarning { get; init; }
@@ -93,7 +96,7 @@ public sealed record AppearanceSettings
     public AppearanceSettings Reset() => this with
     {
         Theme = AppearanceTheme.System, MinimumRowHeight = DefaultRowHeight, UnrecognizedSource = null, LoadWarning = null,
-        SelectionIntensity = DefaultSelectionIntensity, ListTooltips = true, GroupsOnTop = true,
+        SelectionIntensity = DefaultSelectionIntensity, ListTooltips = true, GroupsOnTop = true, SortByName = true,
         List = List with { Family = "", Size = DefaultListSize }, Interface = Interface with { Family = "", Size = DefaultInterfaceSize },
         Headers = Headers with { Family = "", Size = DefaultHeaderSize }, Dialogs = Dialogs with { Family = "", Size = DefaultDialogSize }
     };

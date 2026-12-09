@@ -1,5 +1,5 @@
-# Build and tests on Windows and Linux for every push to main and every pull request.
-# Windows runs src/Test.ps1: Core coverage (90% lines / 85% branches) and the headless UI tests.
+﻿# Build and tests on Windows and Linux for every push to main and every pull request.
+# Windows runs src/Test.ps1: Core coverage (90% lines / 90% branches) and the headless UI tests.
 # Linux runs the same build and unit tests without coverage, plus the headless UI tests. Nothing is published.
 name: Build and test
 
@@ -62,3 +62,4 @@ jobs:
           name: coverage-windows
           path: src/TestResults/**/coverage.cobertura.xml
           if-no-files-found: ignore
+

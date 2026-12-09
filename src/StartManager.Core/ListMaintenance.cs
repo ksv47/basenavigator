@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace StartManager.Core;
@@ -96,6 +97,9 @@ public static class ListMaintenance
             Line("Connect=" + Value(BaseClipboard.ConnectionString(entry), "Путь базы"));
             Line("ID=" + entry.Id);
             Line("Folder=/" + Value(entry.Group, "Группа"));
+            // The manual order of the base in its group, as the original keeps it in the list (OrderInTree=); a base that has
+            // never been moved has none.
+            if (entry.OrderInTree is { } order) Line("OrderInTree=" + order.ToString("0.################", CultureInfo.InvariantCulture));
             Line("Version=" + (entry.PlatformVersion.Length > 0 ? Value(entry.PlatformVersion, "Версия") : "8.3"));
             if (entry.ClientType.Length > 0) Line("App=" + Value(entry.ClientType, "Клиент"));
             // «Запрашивать имя и пароль» of the page, as 1CEStart writes it; «Выбирать автоматически» needs no line.

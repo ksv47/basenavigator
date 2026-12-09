@@ -41,6 +41,7 @@ public sealed class LegacyImportTests : IDisposable
         Assert.Equal(id, entry.Id); Assert.Equal("Работа", entry.Group); Assert.Equal(client, entry.Executable);
         Assert.Equal(client, plan.Result.Executable); Assert.Equal("Verdana", plan.Result.Appearance.List.Family);
         Assert.Equal(13.33, plan.Result.Appearance.List.Size); Assert.Equal(22, plan.Result.Appearance.MinimumRowHeight);
+        Assert.True(plan.Result.Appearance.SortByName);
         Assert.DoesNotContain("secret-value", string.Join("\n", plan.Notices));
         // The page «Аутентификация» is imported now (decision 04.10.2026): the password goes to the vault, not to the notices.
         Assert.DoesNotContain(plan.Notices, x => x.Contains("EntPassword"));
@@ -56,6 +57,25 @@ public sealed class LegacyImportTests : IDisposable
         Assert.Empty(repeated.Added); Assert.Equal(1, repeated.Duplicates);
         LegacyImport.Apply(repeated, store, activity);
         Assert.Single(activity.Load().Favorites);
+    }
+
+    [Fact]
+    public void AppearanceImportReadsTheAlphabeticalSortingSwitch()
+    {
+        Write("config.sme", "[Environment]\nSortByAlfa=0\n");
+        var manual = Preview(options: new(true, true, true));
+        Assert.False(manual.Result.Appearance.SortByName);
+        Assert.Contains(manual.Notices, x => x.Contains("ручной порядок"));
+        Write("config.sme", "[Environment]\nSortByAlfa=1\n");
+        Assert.True(Preview(options: new(true, true, true)).Result.Appearance.SortByName);
+        Write("config.sme", "[Environment]\nSortByAlfa=false\n");
+        Assert.False(Preview(options: new(true, true, true)).Result.Appearance.SortByName);
+        // A value ReadBool of the original does not know is no choice: the setting stays and the notice says so.
+        var local = new Library { Appearance = new AppearanceSettings { SortByName = false } };
+        Write("config.sme", "[Environment]\nSortByAlfa=maybe\n");
+        var untouched = Preview(options: new(true, true, true), local: local);
+        Assert.False(untouched.Result.Appearance.SortByName);
+        Assert.Contains(untouched.Notices, x => x.Contains("Некорректный SortByAlfa"));
     }
 
     [Fact]

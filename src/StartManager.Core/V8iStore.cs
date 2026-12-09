@@ -391,7 +391,8 @@ public sealed class V8iStore(string path)
         static bool Same(BaseEntry a, BaseEntry b) => a.Name == b.Name && a.Group == b.Group && a.Kind == b.Kind && a.Location == b.Location &&
             a.AskCredentials == b.AskCredentials && a.WebServerAskCredentials == b.WebServerAskCredentials && a.PlatformVersion == b.PlatformVersion &&
             a.ClientType == b.ClientType && a.ConnectionSpeed == b.ConnectionSpeed && a.UseProxy == b.UseProxy && a.ProxyServer == b.ProxyServer &&
-            a.ProxyPort == b.ProxyPort && a.ProxyUser == b.ProxyUser && a.ListParameters.Trim() == b.ListParameters.Trim();
+            a.ProxyPort == b.ProxyPort && a.ProxyUser == b.ProxyUser && a.ListParameters.Trim() == b.ListParameters.Trim() &&
+            a.OrderInTree == b.OrderInTree;
 
         var before = loaded.Bases.ToDictionary(x => x.Id);
         var mine = next.Bases.ToDictionary(x => x.Id);
@@ -658,6 +659,11 @@ public sealed class V8iStore(string path)
     {
         if (before is null || entry.Name != before.Name) section.Name = entry.Name;
         if (before is null || entry.Group != before.Group) section.Set("Folder", "/" + entry.Group);
+        // The manual order in the group (OrderInTree= of the original, its TreeOrder): the values of this program are whole
+        // numbers (ListOrder), so the locale never changes the line; a value read from an older write stays until the group
+        // is renumbered by a move.
+        if (entry.OrderInTree is { } order && order != before?.OrderInTree)
+            section.Set("OrderInTree", order.ToString("0.################", CultureInfo.InvariantCulture));
         // A new record gets the version chosen for it (the search on the computer offers 8.1–8.3); 8.3 when none is known.
         if (before is null) { section.Set("ID", entry.Id.ToString()); section.Set("Version", PlatformCatalog.IsVersion(entry.PlatformVersion) ? entry.PlatformVersion : "8.3"); }
         // «Назначить версию» (Shift+Ctrl+F8) changes the version of a base, as the original does in the list itself.

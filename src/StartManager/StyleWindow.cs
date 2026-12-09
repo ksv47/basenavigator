@@ -23,6 +23,8 @@ internal sealed class AppearanceEditor : UserControl
         IsSnapToTickEnabled = true, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CheckBox tooltips = new() { Content = new TextBlock { Text = "Отображать всплывающие подсказки", TextWrapping = TextWrapping.Wrap } };
     private readonly CheckBox groupsOnTop = new() { Content = new TextBlock { Text = "Отображать группы сверху", TextWrapping = TextWrapping.Wrap } };
+    // The original's «Сортировка списка» → «Сортировать по наименованию» (chkSortByAlfa); off keeps the manual order.
+    private readonly CheckBox sortByName = new() { Content = new TextBlock { Text = "Сортировать по наименованию", TextWrapping = TextWrapping.Wrap } };
     private readonly Border preview = new() { Padding = new Thickness(8), BorderThickness = new Thickness(1) };
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap };
     private bool updating;
@@ -65,10 +67,14 @@ internal sealed class AppearanceEditor : UserControl
         heightField.Children[0].Margin = new Thickness(0, Math.Max(0, Math.Floor((type.ControlHeight - UiTypography.Measure("Йр", type.DialogFamily, size).Height) / 2)), 0, 0);
         tree.Children.Add(heightField);
         var sorting = DialogLayout.Rows();
+        // As the original's group: the alphabetical sort first; without it the order of the bases is the manual one.
+        ToolTip.SetTip(sortByName, "Выключите, чтобы менять порядок баз перетаскиванием внутри группы");
+        sorting.Children.Add(sortByName);
         ToolTip.SetTip(groupsOnTop, "При сортировке по наименованию");
         sorting.Children.Add(groupsOnTop);
         AutomationProperties.SetName(intensity, "Интенсивность выделения");
         AutomationProperties.SetName(tooltips, "Отображать всплывающие подсказки"); AutomationProperties.SetName(groupsOnTop, "Отображать группы сверху");
+        AutomationProperties.SetName(sortByName, "Сортировать по наименованию");
         AutomationProperties.SetName(theme, "Тема оформления");
         AutomationProperties.SetName(rowHeight, "Минимальная высота строки");
         var end = DialogLayout.Rows();
@@ -84,6 +90,7 @@ internal sealed class AppearanceEditor : UserControl
         theme.SelectionChanged += (_, _) => RefreshPreview(); rowHeight.ValueChanged += (_, _) => RefreshPreview();
         intensity.ValueChanged += (_, _) => RefreshPreview();
         tooltips.IsCheckedChanged += (_, _) => RefreshPreview(); groupsOnTop.IsCheckedChanged += (_, _) => RefreshPreview();
+        sortByName.IsCheckedChanged += (_, _) => RefreshPreview();
         rowHeight.PropertyChanged += (_, e) => { if (e.Property == NumericUpDown.TextProperty) RefreshPreview(); };
         Load(settings);
     }
@@ -117,6 +124,7 @@ internal sealed class AppearanceEditor : UserControl
         {
             theme.SelectedIndex = (int)settings.Theme; rowHeight.Value = (decimal)settings.MinimumRowHeight;
             intensity.Value = settings.SelectionIntensity; tooltips.IsChecked = settings.ListTooltips; groupsOnTop.IsChecked = settings.GroupsOnTop;
+            sortByName.IsChecked = settings.SortByName;
             rowHeight.Text = rowHeight.Value.Value.ToString("G", rowHeight.NumberFormat);
             foreach (var (key, preference) in new[] { ("list", settings.List), ("ui", settings.Interface), ("headers", settings.Headers), ("dialogs", settings.Dialogs) })
             {
@@ -139,6 +147,7 @@ internal sealed class AppearanceEditor : UserControl
         bool Same(FontPreference a, FontPreference b) => a.Family == b.Family && a.Size == b.Size;
         return !resetRequested && next.Theme == original.Theme && next.MinimumRowHeight == original.MinimumRowHeight &&
             next.SelectionIntensity == original.SelectionIntensity && next.ListTooltips == original.ListTooltips && next.GroupsOnTop == original.GroupsOnTop &&
+            next.SortByName == original.SortByName &&
             Same(next.List, original.List) && Same(next.Interface, original.Interface) &&
             Same(next.Headers, original.Headers) && Same(next.Dialogs, original.Dialogs) ? original : next;
     }
@@ -157,6 +166,7 @@ internal sealed class AppearanceEditor : UserControl
             UnrecognizedSource = null, LoadWarning = null,
             Theme = (AppearanceTheme)theme.SelectedIndex, MinimumRowHeight = ReadNumber(rowHeight),
             SelectionIntensity = Math.Round(Math.Clamp(intensity.Value, 0, 255)), ListTooltips = tooltips.IsChecked == true, GroupsOnTop = groupsOnTop.IsChecked == true,
+            SortByName = sortByName.IsChecked == true,
             List = Font("list", original.List), Interface = Font("ui", original.Interface),
             Headers = Font("headers", original.Headers), Dialogs = Font("dialogs", original.Dialogs)
         };

@@ -6,7 +6,6 @@ using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using StartManager.Core;
 
@@ -34,16 +33,13 @@ public sealed partial class MainWindow
         search.Focus(); search.SelectAll();
     }
 
-    /// <summary>The program's icon for the headings of «О программе» and the update window; a missing file leaves a glyph.</summary>
-    private Control ProgramImage(double size)
+    /// <summary>The program's icon for the heading of «О программе»: top-aligned as in the original, unlike the dialogs' headings
+    /// (BackupDialogs.Heading), which centre it on the title and the second line.</summary>
+    private static Control ProgramImage(double size)
     {
-        try
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "basenavigator.png");
-            if (File.Exists(path)) return new Image { Source = new Bitmap(path), Width = size, Height = size, VerticalAlignment = VerticalAlignment.Top };
-        }
-        catch (Exception ex) { AppLog.Warning("about.icon.failed", ex); }
-        return UiIcons.Create("database", size);
+        var icon = UiIcons.Program(size);
+        icon.VerticalAlignment = VerticalAlignment.Top;
+        return icon;
     }
 
     // The original's «Краткая справка» (FormShortHelp, Alt+F1): one modeless window above the main one, resizable, the text
