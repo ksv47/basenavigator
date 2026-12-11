@@ -132,11 +132,12 @@ public sealed partial class MainWindow
     // be reloaded and take the icon with it, so the host is asked again before every hide: a lost icon must not leave the window
     // unreachable (audit GLM-08 of 11.12). On KDE the watcher's own answer is not enough — kded keeps saying «registered» after
     // plasmashell is stopped — so TrayHost requires the live host name there (live check of 11.12). The answer is cheap and the
-    // settings page still explains the state.
+    // settings page still explains the state. A headless test cannot ask the session bus (GitHub's Ubuntu runner has no host):
+    // there AssumeTrayIcon is the answer, and AssumeTrayHostLost simulates the host that went away (CI run 48821929377).
     private bool IconShown()
     {
         if (tray is null && !trayAssumed) return false;
-        if (!trayHostLostForTest && TrayHost.IsAvailable())
+        if (!trayHostLostForTest && (trayAssumed || TrayHost.IsAvailable()))
         {
             // The host came back: the note about hiding being off is no longer true.
             if (trayHostGone) { trayHostGone = false; NoteTrayUnavailable(); }

@@ -266,14 +266,15 @@ public sealed class HttpReleaseSourceTests : IDisposable
         var stalled = new GitHubHttpReleaseSource("o/r", FakeHandler.Of(Slow)) { StallTimeout = TimeSpan.FromMilliseconds(300) };
         Assert.Contains("не ответил вовремя", Assert.Throws<TimeoutException>(() => stalled.Download(Release(("a.zip", 1000)), ["a.zip"], folder)).Message);
         Assert.Empty(Left());
-        // Slow but alive: a part every 50 ms against a stall limit of 2 s (40 times the pause), 4 s in all — twice the stall
-        // limit — it finishes (no limit of the whole download).
-        var alive = new GitHubHttpReleaseSource("o/r", FakeHandler.Of(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Drip(80, 10, 50)) }))
-        { StallTimeout = TimeSpan.FromSeconds(2) };
+        // Slow but alive: a part every 50 ms against a stall limit of 5 s (100 times the pause), 6 s in all — above the stall
+        // limit — it finishes (no limit of the whole download). The limit was 2 s before: a busy CI runner once held a part
+        // longer than that and the check failed as if the line had stalled (run 48821929377, windows-latest).
+        var alive = new GitHubHttpReleaseSource("o/r", FakeHandler.Of(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Drip(120, 10, 50)) }))
+        { StallTimeout = TimeSpan.FromSeconds(5) };
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        alive.Download(Release(("a.zip", 800)), ["a.zip"], folder);
-        Assert.True(watch.Elapsed > TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
-        Assert.Equal(800, new FileInfo(Path.Combine(folder, "a.zip")).Length);
+        alive.Download(Release(("a.zip", 1200)), ["a.zip"], folder);
+        Assert.True(watch.Elapsed > TimeSpan.FromSeconds(5), watch.Elapsed.ToString());
+        Assert.Equal(1200, new FileInfo(Path.Combine(folder, "a.zip")).Length);
     }
 
     // FallbackReleaseSource. A source that counts its calls and answers as told.
