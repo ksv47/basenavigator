@@ -100,9 +100,16 @@ public sealed partial class MainWindow
             [$"Версия клиента: {clientVersion}", $"Версия сервера: {serverVersion}", "Для продолжения выберите действие."]);
         if (noChange is not null) panel.Children.Add(MessageBoxes.Paragraph(noChange, UiColors.Muted));
         // The focus (and Enter) on the change of the version when it can be made, else on «Продолжить»; «×» and Escape cancel.
-        return await MessageBoxes.Show(this, typography, "Подтверждение", "warning", panel,
-            [new MessageBoxes.Choice<AgentAnswer>("Изменить версию на клиенте", AgentAnswer.ChangeVersion) { Default = noChange is null, Enabled = noChange is null },
-             new("Продолжить", AgentAnswer.Continue) { Default = noChange is not null },
-             new("Отмена", AgentAnswer.Cancel) { Cancel = true }], AgentAnswer.Cancel, width: 560);
+        // A launch from the icon may run with the window hidden: the dialog needs a visible owner, and its failure must not
+        // escape LaunchEntry (async void) through this call (audit P2-1).
+        ShowForDialog();
+        try
+        {
+            return await MessageBoxes.Show(this, typography, "Подтверждение", "warning", panel,
+                [new MessageBoxes.Choice<AgentAnswer>("Изменить версию на клиенте", AgentAnswer.ChangeVersion) { Default = noChange is null, Enabled = noChange is null },
+                 new("Продолжить", AgentAnswer.Continue) { Default = noChange is not null },
+                 new("Отмена", AgentAnswer.Cancel) { Cancel = true }], AgentAnswer.Cancel, width: 560);
+        }
+        catch (Exception ex) { AppLog.Warning("agent.ask.not_shown", ex); return AgentAnswer.Cancel; }
     }
 }

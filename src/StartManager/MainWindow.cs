@@ -129,20 +129,74 @@ public sealed partial class MainWindow : Window
         RebuildInterface();
         status.Text = "Загрузка списка…";
         AppLog.Info("library.load.begin");
-        Opened += async (_, _) => { await ReloadAsync(initial: true); await ShowPasswordsNotice(); };
-        Closed += (_, _) => { closed = true; infoGeneration++; };
+        var started = false;
+        Opened += async (_, _) =>
+        {
+            // The first show loads the list; the icon hides and shows this same window again, and that is not a restart.
+            if (started) return;
+            started = true;
+            await ReloadAsync(initial: true);
+            await ShowPasswordsNotice();
+        };
+        // The exit of the icon or of the lifetime is complete once the window has closed: also when the close had to wait for the
+        // offer about an unwritten local profile (second audit round, R2-01).
+        Closed += (_, _) => { closed = true; infoGeneration++; DetachTray(); exitCompleted?.Invoke(); };
         Closing += async (_, e) =>
         {
-            if (writing) { e.Cancel = true; status.Text = "Дождитесь завершения записи."; return; }
-            if (cacheBusy) { e.Cancel = true; status.Text = "Дождитесь окончания очистки временных файлов."; return; }
+            // What this close was: «Выход» (the icon, the window's button, an update, the OS session) or the closing button that hides
+            // the window. The offer about an unwritten profile must promise only what happens after it (audit GLM-05 of 11.12).
+            var exitIntent = exitRequested || exiting;
+            if (writing) { e.Cancel = true; status.Text = "Дождитесь завершения записи."; EndingRefused(); return; }
+            if (cacheBusy) { e.Cancel = true; status.Text = "Дождитесь окончания очистки временных файлов."; EndingRefused(); return; }
             if (profilePending)
             {
                 e.Cancel = true;
-                if (await ResolvePendingProfile(closing: true)) Close();
+                // The offer is a modal dialog of this window: Avalonia refuses one over a hidden owner, and its failure must not
+                // leave the exit marked as started — the marks would keep the window hidden and «Выход» ignored (audit P2-3 and
+                // the second round R2-01). The window is brought back before the question in either case.
+                if (resolvingProfile) return;
+                resolvingProfile = true;
+                bool recovered;
+                try { recovered = await ResolvePendingProfile(closing: true, exit: exitIntent); }
+                catch (Exception exception)
+                {
+                    AppLog.Warning("profile.pending.offer.failed", exception);
+                    status.Text = "Не удалось открыть окно сохранения локальных настроек: " + LegacyImport.ErrorMessage(exception);
+                    recovered = false;
+                }
+                finally { resolvingProfile = false; }
+                if (closed) return;
+                // An exit asked for before the retry must survive it: after the profile is written the close comes here again.
+                if (recovered)
+                {
+                    // A close that was a hide stays a hide; an exit keeps its mark, so the second close cannot turn into hiding.
+                    if (exitIntent) exiting = true;
+                    Close();
+                }
+                else
+                {
+                    // «Отмена» in the offer, or an offer that could not be shown: the window stays, «Выход» can be tried again.
+                    AppLog.Info("program.exit.cancelled");
+                    exitRequested = false; exiting = false;
+                    if (!IsVisible) ShowFromTray();
+                }
+                return;
+            }
+            // «Прятать окно в трэй по кнопке закрытия окна»: the closing button hides the window and the program keeps working
+            // until «Выход» of the icon. A close the program starts itself (the icon's exit, an update, «Закрыть» after a launch,
+            // the end of the OS session) is marked by `exiting` or `exitRequested` before it comes here and never turns into hiding.
+            if (!exitRequested && HidesToTray(TrayHideReason.Close))
+            {
+                e.Cancel = true;
+                // The close button saved the view before the icon existed; hiding keeps the program alive, so the view would wait
+                // for «Выход» and would be lost on a forced end (audit P2-2). Save it here as the real close does.
+                SaveView();
+                HideToTray("close");
                 return;
             }
             SaveView();
         };
+        HookTrayHiding();
     }
 
     private void RebuildInterface()
@@ -426,7 +480,9 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(historyTab, "История запусков"); ToolTip.SetTip(historyTab, "История запусков");
         tabs.Children.Add(historyTab);
         bottom.Children.Add(tabs);
-        var close = LaunchAction("Выход", "close", Close); Grid.SetColumn(close, 2); bottom.Children.Add(close); Put(root, bottom, 4);
+        // «Выход» of the window ends the program, as the same line of the icon does: a plain Close() would be hidden by the closing
+        // button's setting and leave the program running (audit GLM-02 of 11.12).
+        var close = LaunchAction("Выход", "close", ExitProgram); Grid.SetColumn(close, 2); bottom.Children.Add(close); Put(root, bottom, 4);
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto,Auto,Auto") };
         status.VerticalAlignment = VerticalAlignment.Center; status.FontSize = typography.InterfaceSize; status.Foreground = UiColors.Muted;
         status.TextWrapping = TextWrapping.NoWrap; status.TextTrimming = TextTrimming.CharacterEllipsis; status.Margin = new Thickness(0, 0, 8, 0);
@@ -747,6 +803,7 @@ public sealed partial class MainWindow : Window
     private void Refresh(Guid? select = null)
     {
         BuildRows(select?.ToString());
+        UpdateTrayMenu();
         _ = RefreshInformation(++infoGeneration, library, CommonShown().Select(x => x.Entry).ToList());
         _ = RefreshOrphans(library);
     }
@@ -910,8 +967,10 @@ public sealed partial class MainWindow : Window
         connection.Text = item is null ? "" : BaseClipboard.ConnectionString(item);
         ToolTip.SetTip(connection, folderLink ? connection.Text + "\nОткрыть каталог (Shift+F12)" : connection.Text);
     }
-    // The read-only and update notices go first: the status line trims the long path at its end (Codex P3-4, 18.10).
-    private string SourceDescription() => (ReadOnlyList is { } reason ? $"Список только для чтения: {reason}; изменение отключено · " : "") +
+    // The read-only and update notices go first: the status line trims the long path at its end (Codex P3-4, 18.10). The tray
+    // note goes first of all for the same reason: without a notification host it is the part the user must see.
+    private string SourceDescription() => (trayNote.Length > 0 ? trayNote + " · " : "") +
+        (ReadOnlyList is { } reason ? $"Список только для чтения: {reason}; изменение отключено · " : "") +
         (updateProgressNotice is not null ? updateProgressNotice + " · " : "") +
         (updateNotice is not null ? updateNotice + " · " : "") +
         (sharedList?.MarkerNotice is { } marker ? marker + " · " : "") +
@@ -971,7 +1030,7 @@ public sealed partial class MainWindow : Window
             if (commonLists.Lists.Any(x => x.Problem is not null)) AppLog.Warning("common_lists.not_loaded");
             executable.Text = library.Executable;
             loadFailed = false;
-            RebuildInterface(); Refresh(); status.Text = SourceDescription();
+            RebuildInterface(); Refresh(); NoteTrayUnavailable(); status.Text = SourceDescription();
             if (await LoadActivity() && !viewRestored) RestoreView();
         }
         catch (Exception ex)
@@ -1002,6 +1061,8 @@ public sealed partial class MainWindow : Window
         reading = writing = false; loadFailed = failedBefore;
         if (closed) return;
         ShowDetails();
+        // «Выход» of the icon asked during the write waits for its end (audit TRAY-01).
+        if (exitRequested) ExitWhenRequested();
     }
     private string? ReadOnlyList => sharedList?.ReadOnly;
     // The state the commands of the toolbar, the menus and the keys depend on (MainCommands).
@@ -1357,10 +1418,14 @@ public sealed partial class MainWindow : Window
             bases.ContainerFromItem(selected)?.Focus(NavigationMethod.Directional);
         }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
-    // The status line trims long text; a launch error is shown in full.
+    // The status line trims long text; a launch error is shown in full. A launch from the icon may run with the window hidden:
+    // the window comes back for the dialog (ShowDialog refuses a non-visible owner), and a box that cannot be shown is logged
+    // instead of escaping this async method (audit P2-1).
     private async Task ShowLaunchError(string message)
     {
-        await MessageBoxes.Inform(this, typography, "Ошибка запуска", message, "error");
+        ShowForDialog();
+        try { await MessageBoxes.Inform(this, typography, "Ошибка запуска", message, "error"); }
+        catch (Exception ex) { AppLog.Warning("launch.error.not_shown", ex); }
         RestoreListFocus();
     }
     private async void EditSelected()
@@ -1542,7 +1607,9 @@ public sealed partial class MainWindow : Window
         if (launched && historySaved && !profilePending)
         {
             if (snapshot.AfterLaunch == AfterLaunchAction.Minimize) WindowState = WindowState.Minimized;
-            else if (snapshot.AfterLaunch == AfterLaunchAction.Close) { AppLog.Info("launch.action.close"); Close(); }
+            // A close the user asked for by the setting is a real end of the program, not the hiding of the closing button.
+            else if (snapshot.AfterLaunch == AfterLaunchAction.Close) { AppLog.Info("launch.action.close"); exiting = true; Close(); }
+            else if (snapshot.AfterLaunch == AfterLaunchAction.Tray) HideAfterLaunch();
         }
     }
 }

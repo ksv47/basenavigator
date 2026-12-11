@@ -6,7 +6,9 @@ namespace StartManager.Core;
 
 /// <summary>Web — a base published on a web server (ws= in .v8i): the thin client connects by its address, a browser opens it.</summary>
 public enum ConnectionKind { File, Server, Web }
-public enum AfterLaunchAction { KeepWindow, Minimize, Close }
+/// <summary>«Действие после запуска 1С» of the original (cbActionAfterRun): its order is Minimize, Tray, Close, KeepWindow.
+/// The profile keeps the value as a number, so a new action goes to the end and keeps the numbers of the old ones.</summary>
+public enum AfterLaunchAction { KeepWindow, Minimize, Close, Tray }
 public enum DoubleClickAction { Enterprise, Designer }
 /// <summary>The double click of one base (the original's «Прочие свойства», ActionDblClick 1–4 and 6; «Snegopat» is not supported).</summary>
 public enum BaseDoubleClick { Enterprise, EnterpriseLogin, EnterpriseParameters, Designer, Properties }
@@ -163,6 +165,20 @@ public sealed record Library
 {
     public bool PreventMultipleInstances { get; init; }
     public AfterLaunchAction AfterLaunch { get; init; }
+    /// <summary>«Свернуть в трэй» chosen as «Действие после запуска 1С». Stored apart from <see cref="AfterLaunch"/>, which keeps the
+    /// numbers the builds before the tray feature know: such a build refuses the whole profile with «Неизвестное действие в общих
+    /// настройках.» for the number 3 and cannot even open its settings to undo the choice (GLM-04 of the audit of 11.12). This
+    /// build therefore writes <see cref="AfterLaunchAction.Close"/> and this flag, and reads the pair back as the tray action; an
+    /// older build keeps the unknown field in <see cref="Extra"/> and gives it back.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AfterLaunchTray { get; init; }
+    /// <summary>«Прятать окно StartManager в трэй» of the original's «Общие» page (chkHideOnClose): the closing button hides the
+    /// window while the program keeps running. Off in a profile of an older build, as in the original.</summary>
+    public bool HideToTrayOnClose { get; init; }
+    /// <summary>The original's chkHideOnMinimizing: minimizing the window hides it to the tray.</summary>
+    public bool HideToTrayOnMinimize { get; init; }
+    /// <summary>The original's chkHideOnEsc: Escape over the main window hides it to the tray.</summary>
+    public bool HideToTrayOnEscape { get; init; }
     public DoubleClickAction DoubleClick { get; init; }
     public UpdateMode UpdateMode { get; init; }
     /// <summary>owner/name of another GitHub repository with releases; empty — the default one.</summary>
@@ -457,9 +473,17 @@ public sealed class LibraryStore(string path)
         }
         catch (JsonException ex)
         { throw new InvalidDataException("Файл настроек содержит некорректный JSON или значения неподдерживаемого типа.", ex); }
+        library = ReadTrayAction(library);
         Validate(library);
         return library;
     }
+
+    // «Свернуть в трэй» is stored as the close action plus the flag (see AfterLaunchTray): the window and the settings page work
+    // with the action itself, so a profile read here never carries the pair.
+    private static Library ReadTrayAction(Library library) =>
+        library.AfterLaunch == AfterLaunchAction.Close && library.AfterLaunchTray
+            ? library with { AfterLaunch = AfterLaunchAction.Tray, AfterLaunchTray = false }
+            : library;
 
     public static void Validate(Library library)
     {
@@ -526,7 +550,11 @@ public sealed class LibraryStore(string path)
         var previous = current is null ? null : Parse(current);
         if (previous is not null && relocation is not null) previous = relocation.Apply(previous);
         ValidateChangedParameters(library, previous);
-        var written = JsonSerializer.SerializeToUtf8Bytes(library, Options);
+        // The stored form of the tray action: a number an older build accepts, and the flag it does not know (see AfterLaunchTray).
+        var persisted = library.AfterLaunch == AfterLaunchAction.Tray
+            ? library with { AfterLaunch = AfterLaunchAction.Close, AfterLaunchTray = true }
+            : library with { AfterLaunchTray = false };
+        var written = JsonSerializer.SerializeToUtf8Bytes(persisted, Options);
         FilePersistence.Replace(FilePersistence.Target(path), written, current is null ? null : path,
             () => { if (current is not null) FilePersistence.Replace(path + ".bak", current, path); });
         observed = written; hasObserved = true;

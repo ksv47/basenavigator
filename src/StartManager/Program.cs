@@ -103,7 +103,7 @@ internal static class Program
                 {
                     AppLog.Warning("startup.instance.blocked", ex);
                     StartupError = "БазоНавигатор с этим файлом настроек уже открыт. Запрет второго экземпляра включён. " +
-                        "Перейдите в прежнее окно или закройте его и повторите запуск.";
+                        "Перейдите в прежнее окно (скрытое окно возвращает значок в области уведомлений) или закройте его и повторите запуск.";
                     Environment.ExitCode = 6;
                 }
                 catch (Exception ex)
@@ -284,7 +284,7 @@ internal static class Program
             using var exclusive = command == UpdateCommand.Check ? null : updater.TryExclusive(out impossible);
             if (command != UpdateCommand.Check && exclusive is null)
             {
-                Console.Error.WriteLine(impossible ? "Нет доступа к папке программы: обновление невозможно." : "Закройте все окна БазоНавигатора и повторите команду.");
+                Console.Error.WriteLine(impossible ? "Нет доступа к папке программы: обновление невозможно." : "Закройте все окна БазоНавигатора (скрытое окно — значок в области уведомлений) и повторите команду.");
                 return 7;
             }
             // The window removes leftovers at its start; a console-only user gets them removed here (old program files renamed
@@ -398,8 +398,13 @@ public sealed class App : Application
                 try
                 {
                     var options = Program.Options ?? DiagnosticArguments.Parse(desktop.Args ?? []);
-                    desktop.MainWindow = new MainWindow(options.SettingsPath, options.ListPath);
+                    var window = new MainWindow(options.SettingsPath, options.ListPath);
+                    desktop.MainWindow = window;
                     AppLog.Stage("startup.window.constructed");
+                    // Closing the window still ends the program; with the hide settings (reports/tray-20261210) the close is
+                    // cancelled instead, so only the icon's «Выход» closes the lifetime then.
+                    desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                    window.AttachTray(desktop);
                     desktop.MainWindow.Opened += (_, _) => AppLog.Stage("startup.window.opened");
                 }
                 catch (Exception ex) { AppLog.Error("startup.window.failed", ex); desktop.MainWindow = ErrorWindow("Не удалось открыть настройки. Проверьте путь к файлу, указанный после --settings."); }

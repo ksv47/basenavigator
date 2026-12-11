@@ -22,10 +22,16 @@ public sealed partial class MainWindow
     private void PublishPendingUpdate()
     {
         if (closed) { pendingUpdateTimer?.Stop(); return; }
-        var (publish, show) = pendingUpdate.Take(reading || writing || updateOfferOpen, OwnedWindows.Any(x => x != shortHelp));
+        // A modal dialog of this window cannot open over a hidden owner: Avalonia refuses it, and the exception out of the async void
+        // ended the program with an unsaved list (audit GLM-01 of 11.12). A hidden window therefore counts as «another window is open»
+        // for the offer, and the return of the window publishes it again (ShowFromTray).
+        var (publish, show) = pendingUpdate.Take(reading || writing || updateOfferOpen,
+            OwnedWindows.Any(x => x != shortHelp) || !IsVisible);
         if (publish) status.Text = loadFailed ? updateNotice + " · " + status.Text : SourceDescription();
         if (show) ShowUpdateOffer(automatic: true);
         if (!pendingUpdate.Waiting) { pendingUpdateTimer?.Stop(); return; }
+        // While the window is hidden there is nothing to retry every half second: showing the window calls this again.
+        if (!IsVisible) { pendingUpdateTimer?.Stop(); return; }
         if (pendingUpdateTimer is null)
         {
             pendingUpdateTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -37,6 +43,19 @@ public sealed partial class MainWindow
     /// <summary>The status bar opens the offer while it shows the notice of the found version.</summary>
     private bool UpdateOfferShown => offeredRelease is not null && !updateDownloading && updateNotice is { Length: > 0 } notice &&
         status.Text?.Contains(notice, StringComparison.Ordinal) == true;
+
+    /// <summary>A test seam: the startup check has found a release. The real check needs the network and the updater, so the headless
+    /// tests arm the offer themselves and check that a hidden window does not lose it (audit GLM-01 of 11.12).</summary>
+    internal void OfferUpdateForTest(ReleaseInfo release, string repository = "")
+    {
+        offeredRelease = release; offeredRepository = repository;
+        updateNotice = $"Доступна версия {release.Version}";
+        pendingUpdate.Found(offers: true);
+        PublishPendingUpdate();
+    }
+
+    /// <summary>The offer is still waiting for a moment it can be shown (the window hidden, the list busy or another window open).</summary>
+    internal bool UpdateOfferWaiting => pendingUpdate.Waiting;
 
     private void AttachUpdateNotice()
     {
@@ -64,6 +83,9 @@ public sealed partial class MainWindow
     private async void ShowUpdateOffer(bool automatic)
     {
         if (offeredRelease is not { } release || closed || updateDownloading || updateOfferOpen) return;
+        // Nobody can click the notice of a hidden window, and the automatic call is held in PublishPendingUpdate: this is the last
+        // guard before the dialog, so a release that is not shown now stays pending instead of ending the program (GLM-01).
+        if (!IsVisible) { pendingUpdate.HoldOffer(); AppLog.Info("update.offer.hidden"); return; }
         // Opened from the notice: it does not come up by itself afterwards (PendingUpdateNotice decides the automatic one).
         if (!automatic) pendingUpdate.Settled();
         if (Updater.ChangedInThisProcess)
@@ -141,6 +163,15 @@ public sealed partial class MainWindow
         dialog.Opened += (_, _) => download.Focus();
         updateOfferOpen = true;
         try { await dialog.ShowDialog<bool>(this); }
+        catch (Exception exception)
+        {
+            // The window was hidden while the offer was prepared, or Avalonia refused the dialog for another reason: the offer waits
+            // for the window instead of ending the program with an exception out of an async void (audit GLM-01 of 11.12).
+            AppLog.Warning("update.offer.failed", exception);
+            pendingUpdate.HoldOffer();
+            if (!closed && !reading && !writing) status.Text = SourceDescription();
+            return;
+        }
         finally { updateOfferOpen = false; updateDownloading = false; }
         // «Напомнить позже» (or the window closed): it does not come up by itself again in this session; the notice still opens it.
         if (result is null) { pendingUpdate.Settled(); if (!closed) RestoreListFocus(); return; }

@@ -51,5 +51,9 @@ public sealed class PendingUpdateNotice
     /// <summary>«Напомнить позже», or the offer opened from the notice: it does not come up by itself any more.</summary>
     public void Settled() => offerPending = false;
 
+    /// <summary>The offer could not come up now (the main window is hidden in the tray, or Avalonia refused the dialog over a
+    /// hidden owner): it stays waiting for the next idle moment (audit GLM-01 of 11.12). The notice is not published again.</summary>
+    public void HoldOffer() => offerPending = true;
+
     public bool Waiting => noticePending || offerPending;
 }

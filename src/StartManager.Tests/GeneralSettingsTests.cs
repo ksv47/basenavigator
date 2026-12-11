@@ -78,4 +78,69 @@ public sealed class GeneralSettingsTests : IDisposable
         Assert.Equal(AfterLaunchAction.Minimize, first.Load().AfterLaunch);
         Assert.Equal(DoubleClickAction.Enterprise, first.Load().DoubleClick);
     }
+
+    // The profile keeps actions as numbers: «Свернуть в трэй» is stored apart from the number, so a profile written by this build
+    // opens in the builds before the tray feature, whose enum knows 0–2 and refuses the whole profile for anything else with
+    // «Неизвестное действие в общих настройках.» — where the choice could not even be undone (audit GLM-04 of 11.12).
+    [Fact]
+    public void AfterLaunchActionKeepsTheStoredNumbers()
+    {
+        Assert.Equal(0, (int)AfterLaunchAction.KeepWindow);
+        Assert.Equal(1, (int)AfterLaunchAction.Minimize);
+        Assert.Equal(2, (int)AfterLaunchAction.Close);
+        Assert.Equal(3, (int)AfterLaunchAction.Tray);
+        new LibraryStore(Settings).Save(new Library { AfterLaunch = AfterLaunchAction.Tray });
+        using var json = JsonDocument.Parse(File.ReadAllBytes(Settings));
+        // The number an older build reads: «Закрыть», never the 3 it would refuse, and the flag it keeps without knowing it.
+        Assert.Equal(2, json.RootElement.GetProperty("AfterLaunch").GetInt32());
+        Assert.True(json.RootElement.GetProperty("AfterLaunchTray").GetBoolean());
+        Assert.Equal(AfterLaunchAction.Tray, new LibraryStore(Settings).Load().AfterLaunch);
+    }
+
+    // Such a build reads the profile, saves it again and keeps the unknown field (its [JsonExtensionData]): the choice comes back.
+    [Fact]
+    public void TrayChoiceSurvivesAProfileWrittenByTheBuildsWithoutIt()
+    {
+        new LibraryStore(Settings).Save(new Library { AfterLaunch = AfterLaunchAction.Tray });
+        using (var json = JsonDocument.Parse(File.ReadAllBytes(Settings)))
+        {
+            var kept = json.RootElement.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone());
+            File.WriteAllBytes(Settings, JsonSerializer.SerializeToUtf8Bytes(kept));
+        }
+        Assert.Equal(AfterLaunchAction.Tray, new LibraryStore(Settings).Load().AfterLaunch);
+    }
+
+    // A later choice of another action must not bring the tray back through the flag of the stored pair.
+    [Fact]
+    public void AnotherActionAfterTheTrayChoiceDoesNotBringItBack()
+    {
+        var store = new LibraryStore(Settings);
+        store.Save(new Library { AfterLaunch = AfterLaunchAction.Tray });
+        store.Save(store.Load() with { AfterLaunch = AfterLaunchAction.Close });
+        using (var json = JsonDocument.Parse(File.ReadAllBytes(Settings)))
+        {
+            Assert.Equal(2, json.RootElement.GetProperty("AfterLaunch").GetInt32());
+            Assert.False(json.RootElement.TryGetProperty("AfterLaunchTray", out var flag) && flag.GetBoolean());
+        }
+        Assert.Equal(AfterLaunchAction.Close, new LibraryStore(Settings).Load().AfterLaunch);
+    }
+
+    [Fact]
+    public void TraySettingsOfAnOlderProfileStayOffAndNewOnesPersist()
+    {
+        File.WriteAllText(Settings, "{\"AfterLaunch\":2}");
+        var store = new LibraryStore(Settings);
+        var loaded = store.Load();
+        Assert.Equal(AfterLaunchAction.Close, loaded.AfterLaunch);
+        Assert.False(loaded.HideToTrayOnClose);
+        Assert.False(loaded.HideToTrayOnMinimize);
+        Assert.False(loaded.HideToTrayOnEscape);
+        store.Save(loaded with { AfterLaunch = AfterLaunchAction.Tray, HideToTrayOnClose = true,
+            HideToTrayOnMinimize = true, HideToTrayOnEscape = true });
+        var restored = new LibraryStore(Settings).Load();
+        Assert.Equal(AfterLaunchAction.Tray, restored.AfterLaunch);
+        Assert.True(restored.HideToTrayOnClose);
+        Assert.True(restored.HideToTrayOnMinimize);
+        Assert.True(restored.HideToTrayOnEscape);
+    }
 }

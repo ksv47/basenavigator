@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         {
             var loaded = await Task.Run(activityStore.Load);
             if (closed) return false;
-            activity = loaded; BuildRows(); return true;
+            activity = loaded; BuildRows(); UpdateTrayMenu(); return true;
         }
         catch (Exception ex)
         {
@@ -126,6 +126,7 @@ public sealed partial class MainWindow
             var result = await Task.Run(() => activityStore.ToggleFavorite(source, entry.Id, removeOnly));
             activity = result.Activity;
             BuildRows(!result.Enabled && shortcut ? "section:Favorites" : selected);
+            UpdateTrayMenu();
             status.Text = result.Enabled ? "База добавлена в избранное." : "База убрана из избранного.";
         }
         catch (Exception ex) { status.Text = "Избранное не сохранено: " + LegacyImport.ErrorMessage(ex); }
@@ -146,6 +147,7 @@ public sealed partial class MainWindow
             var result = await Task.Run(() => activityStore.SetFavorite(source, entry.Id, true));
             activity = result;
             BuildRows(entry.Id.ToString());
+            UpdateTrayMenu();
             status.Text = "База добавлена в избранное.";
         }
         catch (Exception ex) { status.Text = "Избранное не сохранено: " + LegacyImport.ErrorMessage(ex); }

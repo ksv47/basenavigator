@@ -215,6 +215,21 @@ public sealed class AboutHelpTests
         Assert.Equal((false, false), pending.Take(busy: false, otherWindowOpen: false));
     }
 
+    // A hidden main window counts as a window that is open, and a dialog Avalonia refused holds the offer instead of losing it
+    // (audit GLM-01 of 11.12): the notice is not published a second time, and the offer comes up once the window can take it.
+    [Fact]
+    public void A_held_offer_comes_up_when_the_window_can_take_it()
+    {
+        var pending = new PendingUpdateNotice();
+        pending.Found(offers: true);
+        Assert.Equal((true, false), pending.Take(busy: false, otherWindowOpen: true));
+        pending.HoldOffer();
+        Assert.True(pending.Waiting);
+        Assert.Equal((false, false), pending.Take(busy: false, otherWindowOpen: true));
+        Assert.Equal((false, true), pending.Take(busy: false, otherWindowOpen: false));
+        Assert.False(pending.Waiting);
+    }
+
     [Fact]
     public void The_offer_does_not_come_up_after_it_was_settled_or_in_the_download_way()
     {

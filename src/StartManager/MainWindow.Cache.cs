@@ -295,6 +295,8 @@ public sealed partial class MainWindow
             {
                 busy = cacheBusy = false; popup.IsLightDismissEnabled = true;
                 scope.IsEnabled = close.IsEnabled = user.IsEnabled = program.IsEnabled = accounts.IsEnabled = true; ScopeChanged();
+                // «Выход» of the icon asked during the cleanup waits for its end (audit TRAY-01).
+                ExitWhenRequested();
             }
             Measure();
         }

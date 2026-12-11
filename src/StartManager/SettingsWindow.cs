@@ -17,6 +17,8 @@ internal sealed class SettingsWindow : Window
 {
     private Library saved;
     private readonly string settingsPath;
+    // The notification icon of the running program: without it the hiding checkboxes cannot work, and the group says so.
+    private readonly bool trayAvailable;
     private readonly Func<string, string, AppearanceSettings, Task<(Library Library, V8iStore? Source)>> prepare;
     private readonly Func<Library, V8iStore?, LegacyImportPreview?, Task<(Library Library, string? Warning)>> save;
     // The bottom message: only what just happened (an error, a result, unapplied changes); empty and hidden otherwise.
@@ -46,8 +48,8 @@ internal sealed class SettingsWindow : Window
     private NumericUpDown keepVersions = null!;
     // Order of the original: notify, download, off.
     private static readonly UpdateMode[] UpdateModes = [UpdateMode.Notify, UpdateMode.Download, UpdateMode.Off];
-    // Order of the original's «Действие после запуска 1С»: minimize, close, nothing.
-    private static readonly AfterLaunchAction[] AfterLaunchOrder = [AfterLaunchAction.Minimize, AfterLaunchAction.Close, AfterLaunchAction.KeepWindow];
+    // Order of the original's «Действие после запуска 1С»: minimize, tray, close, nothing.
+    private static readonly AfterLaunchAction[] AfterLaunchOrder = [AfterLaunchAction.Minimize, AfterLaunchAction.Tray, AfterLaunchAction.Close, AfterLaunchAction.KeepWindow];
     private TextBlock importPreview = null!;
     private CheckBox importClients = null!, importFavorites = null!, importAppearance = null!, importAuthentication = null!, importProperties = null!, importBackup = null!;
     // «Параметры резервного копирования»: the general «Каталог по-умолчанию».
@@ -58,6 +60,8 @@ internal sealed class SettingsWindow : Window
     private readonly List<(string Branch, PlatformEditor Editor, TextBox Parameters)> branchEditors = [];
     private static readonly string[] MainVersionChoices = ["Как в настройках 1CEStart", .. PlatformBranches.Shown];
     private CheckBox singleInstance = null!, starterButton = null!, useCommonLists = null!, skipReadOnlyCommonLists = null!;
+    // «Прятать окно … в трэй»: the three checkboxes of the original's «Общие» page.
+    private CheckBox hideOnClose = null!, hideOnMinimize = null!, hideOnEscape = null!;
     private LegacyImportPreview? preview;
     private string selectedSection;
     private bool loading;
@@ -82,9 +86,10 @@ internal sealed class SettingsWindow : Window
 
     public SettingsWindow(Library library, string settingsPath, string section,
         Func<string, string, AppearanceSettings, Task<(Library Library, V8iStore? Source)>> prepare,
-        Func<Library, V8iStore?, LegacyImportPreview?, Task<(Library Library, string? Warning)>> save)
+        Func<Library, V8iStore?, LegacyImportPreview?, Task<(Library Library, string? Warning)>> save, bool trayAvailable = true)
     {
         saved = library; this.settingsPath = settingsPath; this.prepare = prepare; this.save = save; selectedSection = section;
+        this.trayAvailable = trayAvailable;
         // As the original's caption; «БазоНавигатор» stands above the tree.
         Title = "Настройки программы";
         // About the original's 704×471 at the default dialog font; a larger font gets a larger window, so the style page keeps its
@@ -508,6 +513,25 @@ internal sealed class SettingsWindow : Window
         singleInstance = new CheckBox { Content = Label("Запрещать запуск второго экземпляра"), IsChecked = saved.PreventMultipleInstances };
         ToolTip.SetTip(singleInstance, "Для одного файла настроек. Применяется после перезапуска всех открытых экземпляров. Ярлыки запуска баз продолжают работать.");
         singleInstance.IsCheckedChanged += (_, _) => Invalidate();
+        // The original's words under its caption «Прятать окно StartManager в трэй:»: its checkbox captions continue the caption.
+        CheckBox HideChoice(string name, string text, bool value, string tip)
+        {
+            var box = new CheckBox { Content = Label(text), IsChecked = value };
+            AutomationProperties.SetName(box, name);
+            ToolTip.SetTip(box, tip);
+            box.IsCheckedChanged += (_, _) => Invalidate();
+            return box;
+        }
+        hideOnClose = HideChoice("Прятать окно в трэй по кнопке закрытия окна", "по кнопке закрытия окна", saved.HideToTrayOnClose,
+            "Кнопка закрытия прячет окно в трэй: программа продолжает работать, значок возвращает окно.");
+        hideOnMinimize = HideChoice("Прятать окно в трэй при сворачивании окна", "при сворачивании окна", saved.HideToTrayOnMinimize,
+            "Сворачивание окна прячет его в трэй; значок возвращает окно в обычном состоянии.");
+        hideOnEscape = HideChoice("Прятать окно в трэй при нажатии клавиши Esc", "при нажатии клавиши Esc", saved.HideToTrayOnEscape,
+            "Escape на главном окне прячет его в трэй; в диалогах и полях ввода Escape работает как раньше.");
+        var hide = Panel(); hide.Children.Add(hideOnClose); hide.Children.Add(hideOnMinimize); hide.Children.Add(hideOnEscape);
+        // A platform without the icon (a Linux session without a StatusNotifier host) cannot hide the window into it: the
+        // checkboxes stay as the original has them, and the group says why they will not work (reports/tray-20261210, stage 3).
+        if (!trayAvailable) hide.Children.Add(Note("Значок в области уведомлений на этой системе недоступен: окно не будет скрываться в трэй."));
         ComboBox ActionChoice(string name, string[] choices, int selected)
         {
             var choice = new ComboBox { ItemsSource = choices, SelectedIndex = selected,
@@ -517,10 +541,10 @@ internal sealed class SettingsWindow : Window
             choice.SelectionChanged += (_, _) => Invalidate();
             (name.StartsWith("Диагност", StringComparison.Ordinal) ? diagnostics : general).Children.Add(DialogLayout.Field(name + ":", choice)); return choice;
         }
-        // The original's order and words; «Свернуть в трэй» is not offered: the program has no tray icon.
-        afterLaunch = ActionChoice("Действие после запуска 1С", ["Свернуть в панель задач", "Закрыть БазоНавигатор", "Ничего не делать"],
+        // The original's order and words, «Свернуть в трэй» included.
+        afterLaunch = ActionChoice("Действие после запуска 1С", ["Свернуть в панель задач", "Свернуть в трэй", "Закрыть БазоНавигатор", "Ничего не делать"],
             Array.IndexOf(AfterLaunchOrder, saved.AfterLaunch));
-        ToolTip.SetTip(afterLaunch, "Окно сворачивается или закрывается после успешного создания процесса 1С и сохранения истории. При ошибке или несохранённых настройках окно остаётся открытым.");
+        ToolTip.SetTip(afterLaunch, "Окно сворачивается, прячется в трэй или закрывается после успешного создания процесса 1С и сохранения истории. При ошибке или несохранённых настройках окно остаётся открытым.");
         doubleClick = ActionChoice("Действие при двойном щелчке", ["1С:Предприятие", "Конфигуратор"], (int)saved.DoubleClick);
         general.Children.Add(singleInstance);
         // The original's «Кнопку "1С:Стартер"» (ShowStarterBtn).
@@ -548,8 +572,8 @@ internal sealed class SettingsWindow : Window
         if (logNote.Length > 0) diagnostics.Children.Add(Note(logNote.Trim()));
         // Our addition without a counterpart in the original, below its groups; Linux only.
         pages["general"] = OperatingSystem.IsLinux()
-            ? Page(Group("Основные параметры", general), Group("Отображать:", show), Group("Диагностика", diagnostics), MenuEntrySection())
-            : Page(Group("Основные параметры", general), Group("Отображать:", show), Group("Диагностика", diagnostics));
+            ? Page(Group("Основные параметры", general), Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics), MenuEntrySection())
+            : Page(Group("Основные параметры", general), Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics));
         pages["update"] = UpdatePage();
         var platform = Panel(); platform.Children.Add(platformEditor);
         // The original's page «Исполняемые файлы»: «Пути поиска платформы», the column «Папка размещения платформы», add and remove.
@@ -709,6 +733,8 @@ internal sealed class SettingsWindow : Window
             throw new ArgumentException("Укажите полный путь к существующему клиенту 1С.");
         var draft = await prepare(path, executable, style);
         return (draft.Library with { PlatformRule = rule, PlatformFolders = folders, AfterLaunch = after, DoubleClick = doubleAction,
+            HideToTrayOnClose = hideOnClose.IsChecked == true, HideToTrayOnMinimize = hideOnMinimize.IsChecked == true,
+            HideToTrayOnEscape = hideOnEscape.IsChecked == true,
             UpdateMode = UpdateModes[Math.Max(0, updateMode.SelectedIndex)], UpdateRepository = repository, KeepVersions = keep,
             PreventMultipleInstances = singleInstance.IsChecked == true, HideStarterButton = starterButton.IsChecked != true,
             MainVersion = mainVersion.SelectedIndex > 0 ? PlatformBranches.Shown[mainVersion.SelectedIndex - 1] : "",
@@ -738,6 +764,7 @@ internal sealed class SettingsWindow : Window
         return System.Text.Json.JsonSerializer.Serialize(new object?[] { client.Text, list.Text, importFile.Text, importFolder.Text,
             importClients.IsChecked, importFavorites.IsChecked, importAppearance.IsChecked, importAuthentication.IsChecked, importProperties.IsChecked, style, platform,
             afterLaunch.SelectedIndex, doubleClick.SelectedIndex, logLevel.SelectedIndex, singleInstance.IsChecked,
+            hideOnClose.IsChecked, hideOnMinimize.IsChecked, hideOnEscape.IsChecked,
             updateMode.SelectedIndex, otherRepository.IsChecked, updateRepository.Text, keepVersions.Value, platformFolders,
             useCommonLists.IsChecked, skipReadOnlyCommonLists.IsChecked, starterButton.IsChecked, mainVersion.SelectedIndex, basesFolder.Text,
             BranchesToken(), backupFolder.Text, importBackup.IsChecked });

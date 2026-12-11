@@ -81,18 +81,27 @@ public sealed partial class MainWindow
         if (idle) status.Text = SourceDescription();
     }
 
-    private async Task<bool> ResolvePendingProfile(bool closing = false)
+    private async Task<bool> ResolvePendingProfile(bool closing = false, bool exit = true)
     {
         if (!profilePending) return true;
         if (reading || closed) return false;
         if (await SavePendingProfile()) return true;
         if (closed) return false;
+        // The offer is a modal dialog of this window, and Avalonia refuses one over a hidden owner (the icon's «Выход» of a window
+        // hidden in the tray): the window comes back before the question (second audit round, R2-01). A saved profile needs no
+        // dialog, so it does not bring the window back.
+        if (!IsVisible) ShowForDialog();
 
         // A message box (group 1 of the remaining windows, 02.12): its height follows the text; the copy is written before it closes.
         var dialog = MessageBoxes.Create("Несохранённые локальные настройки", 640);
+        // What the repeated close will really do: an exit closes the program, a close by the closing button hides the window while the
+        // setting and the icon are there, and ends the program when they are not (audit GLM-05 of 11.12).
+        var hidesAfterwards = closing && !exit && HidesToTray(TrayHideReason.Close);
         var body = MessageBoxes.Text(null, [status.Text ?? "",
             "Можно сохранить отдельную копию текущих настроек. Профиль на диске не будет перезаписан. " +
-                (closing ? "После записи копии программа закроется." : "После записи копии будут загружены настройки с диска. Повторите нужную команду после обновления."),
+                (closing
+                    ? hidesAfterwards ? "После записи копии окно будет скрыто в трэй." : "После записи копии программа закроется."
+                    : "После записи копии будут загружены настройки с диска. Повторите нужную команду после обновления."),
             "Каталог копии: " + recoveryDirectory]);
         // Shown only when the copy fails: an empty line would leave a gap under the text.
         var error = new TextBlock { Foreground = UiColors.Error, TextWrapping = TextWrapping.Wrap, IsVisible = false };
@@ -200,7 +209,16 @@ public sealed partial class MainWindow
         choices.Add(new("Отмена", null) { Default = true, Cancel = true });
         string? choice;
         reading = true;
+        // A modal dialog of this window cannot open over a hidden owner (the window was hidden in the tray while the list was
+        // being read): the window comes back before the question, and a refusal is said instead of escaping an async void (GLM-01).
+        if (!IsVisible) ShowForDialog();
         try { choice = await MessageBoxes.Show(this, typography, "Прерванная запись списка", "warning", body, choices, null, width: 640); }
+        catch (Exception exception)
+        {
+            AppLog.Warning("list.interrupted.offer.failed", exception);
+            status.Text = "Не удалось показать выбор после прерванной записи: " + LegacyImport.ErrorMessage(exception);
+            return;
+        }
         finally { reading = false; }
         if (choice is null || closed) return;
         var seen = interrupted.Current; var folder = Snapshots; var failedBefore = loadFailed;

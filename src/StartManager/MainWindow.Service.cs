@@ -81,10 +81,11 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (!Directory.Exists(folder)) { status.Text = $"Каталог ещё не создан: {folder}. 1С создаёт его при первом запуске."; return; }
-            if (!await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(folder))) status.Text = $"Не удалось открыть каталог {folder}.";
+            // The answer is the status line, which a window hidden in the tray does not show: the window comes back for it (GLM-10).
+            if (!Directory.Exists(folder)) { status.Text = $"Каталог ещё не создан: {folder}. 1С создаёт его при первом запуске."; ShowForDialog(); return; }
+            if (!await Launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(folder))) { status.Text = $"Не удалось открыть каталог {folder}."; ShowForDialog(); }
         }
-        catch (Exception ex) { AppLog.Warning("folder.open.failed", ex); status.Text = $"Не удалось открыть каталог {folder}: {ex.Message}"; }
+        catch (Exception ex) { AppLog.Warning("folder.open.failed", ex); status.Text = $"Не удалось открыть каталог {folder}: {ex.Message}"; ShowForDialog(); }
     }
 
     // As the original: a strong warning, the choice «Нет, я не уверен» by default, then the count of ended processes.

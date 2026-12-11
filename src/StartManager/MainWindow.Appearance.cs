@@ -49,9 +49,10 @@ public sealed partial class MainWindow
                 loadFailed = false;
                 collapsed.Clear(); collapsedSections.Clear(); search.Text = "";
                 RebuildInterface(); Refresh(); await LoadActivity();
+                NoteTrayUnavailable();
                 status.Text = warning ?? (import is null ? "Настройки сохранены. " + SourceDescription() : "Импорт завершён. Открыт локальный список.");
                 return (library, warning);
-            });
+            }, trayAvailable: TrayAvailable);
         dialog.HelpRequested = () => ShowShortHelpForSettings(dialog);
         await dialog.ShowDialog(this);
     }
