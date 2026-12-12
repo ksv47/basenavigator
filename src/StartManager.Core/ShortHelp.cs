@@ -2,9 +2,29 @@ namespace StartManager.Core;
 
 public sealed record ShortHelpLine(ShortcutCommand Command, string Action)
 {
-    /// <summary>The keys of the command from the shortcut table: «F8, Ctrl+D».</summary>
-    public string Keys => string.Join(", ", Shortcuts.KeysOf(Command));
+    /// <summary>The keys of the command from the shortcut table: «F8, Ctrl+D». Nine keys of one action are shown as a
+    /// range the original's help would use: «Ctrl+1…9».</summary>
+    public string Keys
+    {
+        get
+        {
+            var keys = Shortcuts.KeysOf(Command);
+            if (keys.Count > 2 && Range(keys) is { } range) return range;
+            return string.Join(", ", keys);
+        }
+    }
     public override string ToString() => $"{Keys} = {Action}";
+
+    private static string? Range(IReadOnlyList<Shortcut> keys)
+    {
+        if (keys.Select(x => x.Modifiers).Distinct().Count() != 1) return null;
+        var first = keys[0].ToString();
+        if (!first.EndsWith('1')) return null;
+        var prefix = first[..^1];
+        for (var index = 1; index < keys.Count; index++)
+            if (keys[index].ToString() != prefix + (index + 1)) return null;
+        return prefix + $"1…{keys.Count}";
+    }
 }
 
 public sealed record ShortHelpSection(string Title, IReadOnlyList<ShortHelpLine> Lines);
@@ -54,7 +74,14 @@ public static class ShortHelp
             new(ShortcutCommand.BaseInfo, "Сводная информация"),
             new(ShortcutCommand.Reload, "Перечитать список баз"),
             new(ShortcutCommand.ToggleFavorite, "Добавить базу в раздел «Избранное» или убрать из него"),
+            new(ShortcutCommand.ToggleBookmark, "Поставить или снять метку закладки"),
+            new(ShortcutCommand.AssignBookmark, "Поставить базе закладку 1–9"),
+            new(ShortcutCommand.GoToBookmark, "Перейти на закладку 1–9"),
+            new(ShortcutCommand.RunBookmark, "Запустить базу, отмеченную закладкой 1–9"),
+            new(ShortcutCommand.BookmarksMenu, "Меню закладок"),
             new(ShortcutCommand.AssignVersion, "Назначить версию"),
+            new(ShortcutCommand.CopyVersion, "Копировать версию платформы базы"),
+            new(ShortcutCommand.PasteVersion, "Вставить скопированную версию платформы"),
             new(ShortcutCommand.SetLock, "Установить блокировку информационной базы"),
             new(ShortcutCommand.RemoveLock, "Разблокировать информационную базу"),
             new(ShortcutCommand.Backup, "Выгрузить резервную копию данных"),

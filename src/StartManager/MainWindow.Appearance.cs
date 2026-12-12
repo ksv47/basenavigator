@@ -43,6 +43,7 @@ public sealed partial class MainWindow
                 var common = await Task.Run(() => LoadCommonLists(next, settingsStore.PathName));
                 if (closed) return (next, warning);
                 store = settingsStore; baseline = library = next; sharedList = source; commonLists = common;
+                zoomChanged = false;
                 // Before Refresh(): its platform scan must see the folders just saved.
                 PlatformCatalog.UseFolders(next);
                 listOverrideActive = false;

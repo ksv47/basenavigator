@@ -12,6 +12,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using StartManager.Core;
 
@@ -20,6 +21,10 @@ namespace StartManager;
 public sealed partial class MainWindow : Window
 {
     private UiTypography typography = UiTypography.Default;
+    private Style? listItemStyle;
+    private bool zoomChanged;
+    // A precision touchpad sends fractions of a notch: the zoom acts on whole notches only.
+    private double wheelZoom;
     private LibraryStore store;
     private Library library = new();
     private V8iStore? sharedList;
@@ -113,6 +118,11 @@ public sealed partial class MainWindow : Window
                 ShortcutCommand.LaunchWithParameters => () => _ = LaunchWithParameters(false),
                 ShortcutCommand.DesignerWithParameters => () => _ = LaunchWithParameters(true),
                 ShortcutCommand.GoToFavorites => GoToFavorites,
+                ShortcutCommand.ToggleBookmark => () => ToggleBookmarkAuto(),
+                ShortcutCommand.AssignBookmark => () => AssignBookmark(KeyDigit(e.Key)),
+                ShortcutCommand.GoToBookmark => () => GoToBookmark(KeyDigit(e.Key)),
+                ShortcutCommand.RunBookmark => () => RunBookmark(KeyDigit(e.Key)),
+                ShortcutCommand.BookmarksMenu => () => ShowBookmarksMenu(bookmarkHeader ?? listHeader),
                 ShortcutCommand.PlatformFilter => ShowPlatformFilter,
                 // The original's «Установить блокировку» (Ctrl+Alt+L) and «Разблокировать» (Ctrl+Alt+U) of «Свойства ▾».
                 ShortcutCommand.SetLock => SetSelectedLock,
@@ -191,10 +201,12 @@ public sealed partial class MainWindow : Window
                 // The close button saved the view before the icon existed; hiding keeps the program alive, so the view would wait
                 // for «Выход» and would be lost on a forced end (audit P2-2). Save it here as the real close does.
                 SaveView();
+                SaveZoomSize();
                 HideToTray("close");
                 return;
             }
             SaveView();
+            SaveZoomSize();
         };
         HookTrayHiding();
     }
@@ -324,11 +336,7 @@ public sealed partial class MainWindow : Window
                 headerShift.X = -scroll!.Offset.X;
             }
         };
-        bases.Styles.Add(new Style(s => s.OfType<ListBoxItem>())
-        {
-            Setters = { new Setter(ListBoxItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
-                new Setter(ListBoxItem.PaddingProperty, new Thickness(0)), new Setter(ListBoxItem.MinHeightProperty, typography.RowHeight) }
-        });
+        bases.Styles.Add(listItemStyle = ListItemStyle(typography.RowHeight));
         bases.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class(":selected").Template().OfType<ContentPresenter>())
         {
             Setters = { new Setter(ContentPresenter.BackgroundProperty, UiColors.Selection) }
@@ -375,6 +383,10 @@ public sealed partial class MainWindow : Window
                 toggle.Click += (_, _) => ToggleRow(item);
                 nameGrid.Children.Add(toggle);
             }
+            // «Назначить цвет» of the original replaces the sign of the base's node with the colour's own icon, before any
+            // other sign of the row; the red italic name of a missing base and the tooltip stay.
+            else if (UiColors.CategoryBrush(entry.Category) is { } category)
+                nameGrid.Children.Add(new Border { Width = 13, Height = 8, CornerRadius = new CornerRadius(1), Background = category, VerticalAlignment = VerticalAlignment.Center });
             else if (!item.FavoriteShortcut && IsFavorite(entry)) nameGrid.Children.Add(UiIcons.Create("star"));
             // As the original: a base that is not found has a question mark, a server base the letters SQL.
             else if (information.GetValueOrDefault(entry.Id) is { BaseMissing: true }) nameGrid.Children.Add(UiIcons.Create("missing-base"));
@@ -411,7 +423,7 @@ public sealed partial class MainWindow : Window
                 var total = Cell(FormatSize(orphans.Sum(x => x.Size)), 3); total.FontWeight = FontWeight.Bold; total.Classes.Add("section-label");
                 total.IsVisible = columns.Visible(ListColumn.Size); row.Children.Add(total); return row;
             }
-            if (entry is null) { Grid.SetColumnSpan(nameGrid, 4); return row; }
+            if (entry is null) { Grid.SetColumnSpan(nameGrid, 5); return row; }
             information.TryGetValue(entry.Id, out var data);
             var platform = Cell(data?.Platform ?? "…", 1);
             platform.TextAlignment = TextAlignment.Right;
@@ -431,6 +443,7 @@ public sealed partial class MainWindow : Window
             platformCell.IsVisible = columns.Visible(ListColumn.Platform); row.Children.Add(platformCell);
             var dateCell = Cell(data?.Modified?.ToString("dd.MM.yy") ?? "—", 2); dateCell.IsVisible = columns.Visible(ListColumn.Date); row.Children.Add(dateCell);
             var sizeCell = Cell(data?.Size is { } size ? FormatSize(size) : "—", 3); sizeCell.IsVisible = columns.Visible(ListColumn.Size); row.Children.Add(sizeCell);
+            var bookmarkCell = BookmarkCell(entry); Grid.SetColumn(bookmarkCell, 4); row.Children.Add(bookmarkCell);
             if (!string.IsNullOrEmpty(data?.Note)) ToolTip.SetTip(row, data.Note);
             return row;
         });
@@ -522,6 +535,7 @@ public sealed partial class MainWindow : Window
         AttachUpdateNotice();
         search.TextChanged += (_, _) => BuildRows();
         bases.SelectionChanged += (_, _) => ShowDetails();
+        bases.AddHandler(InputElement.PointerWheelChangedEvent, (_, e) => ListWheel(e), RoutingStrategies.Tunnel);
         AttachListContextMenu();
         AttachListDragDrop();
         bases.DoubleTapped += (_, e) =>
@@ -725,9 +739,9 @@ public sealed partial class MainWindow : Window
     }
 
     private string ColumnLayout() => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-        $"*,{(columns.Visible(ListColumn.Platform) ? typography.PlatformWidth : 0)},{(columns.Visible(ListColumn.Date) ? typography.DateWidth : 0)},{(columns.Visible(ListColumn.Size) ? typography.SizeWidth : 0)}");
+        $"*,{(columns.Visible(ListColumn.Platform) ? typography.PlatformWidth : 0)},{(columns.Visible(ListColumn.Date) ? typography.DateWidth : 0)},{(columns.Visible(ListColumn.Size) ? typography.SizeWidth : 0)},{BookmarkWidth}");
     private double MinimumListWidth() => typography.NameWidth + (columns.Visible(ListColumn.Platform) ? typography.PlatformWidth : 0) +
-        (columns.Visible(ListColumn.Date) ? typography.DateWidth : 0) + (columns.Visible(ListColumn.Size) ? typography.SizeWidth : 0);
+        (columns.Visible(ListColumn.Date) ? typography.DateWidth : 0) + (columns.Visible(ListColumn.Size) ? typography.SizeWidth : 0) + BookmarkWidth;
 
     private static readonly IBrush SortGlyph = new SolidColorBrush(Color.Parse("#9A9A9A"));
     private static readonly (ListColumn Column, string Title)[] ListTitles =
@@ -766,6 +780,19 @@ public sealed partial class MainWindow : Window
             cell.Click += (_, _) => ChangeColumns(columns.SortBy(column));
             Grid.SetColumn(cell, index); listHeader.Children.Add(cell);
         }
+        // The original's fifth column «Закладки»: a click on its header opens the bookmark menu, as vstV8ListHeaderClick does.
+        var bookmark = new Button
+        {
+            Content = UiIcons.Create("bookmark", Math.Max(12, typography.ColumnHeaderSize + 2)), Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), Padding = new Thickness(0), MinHeight = typography.HeaderHeight,
+            Focusable = false, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(bookmark, "Закладки: меню закладок");
+        ToolTip.SetTip(bookmark, "Закладки · щелчок — меню закладок (Ctrl+E)");
+        bookmark.Click += (_, _) => ShowBookmarksMenu(bookmark);
+        bookmarkHeader = bookmark;
+        Grid.SetColumn(bookmark, 4); listHeader.Children.Add(bookmark);
     }
 
     private void ChangeColumns(ListColumns next)
@@ -887,6 +914,82 @@ public sealed partial class MainWindow : Window
         UpdateStatusPanels();
         ShowDetails();
     }
+    // Ctrl+wheel over the list changes the size of its font only, as the original's actFontZoomUp/actFontZoomDown
+    // (_Unit207.pas:26372, :26278); a wheel without Ctrl keeps scrolling. The handler is a tunnel one: the ScrollViewer
+    // of the list takes a bubbling wheel event first.
+    private void ListWheel(PointerWheelEventArgs e)
+    {
+        if ((e.KeyModifiers & KeyModifiers.Control) == 0 || e.Delta.Y == 0) return;
+        e.Handled = true;
+        wheelZoom += e.Delta.Y;
+        var steps = (int)Math.Truncate(wheelZoom);
+        if (steps == 0) return;
+        wheelZoom -= steps;
+        ZoomList(steps);
+    }
+
+    private void ZoomList(int steps)
+    {
+        if (steps == 0) return;
+        var current = library.Appearance.List.Size;
+        var next = current;
+        for (var i = 0; i < Math.Abs(steps); i++) next = ListZoom.Next(next, Math.Sign(steps));
+        if (next == current)
+        {
+            status.Text = $"Достигнут предельный размер шрифта: {next:0.#}.";
+            return;
+        }
+        library = library with { Appearance = library.Appearance with { List = library.Appearance.List with { Size = next } } };
+        zoomChanged = true;
+        ApplyListZoom();
+        status.Text = $"Размер шрифта: {next:0.#}.";
+    }
+
+    // The list-only part of RebuildInterface: the rows, the header, their widths and heights. The interface, the dialogs
+    // and the status bar keep their fonts; the scroll position stays where the user had it.
+    private void ApplyListZoom()
+    {
+        var selected = (bases.SelectedItem as LibraryRow)?.Key;
+        var scroll = bases.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+        var offset = scroll?.Offset ?? default;
+        typography = UiTypography.From(library.Appearance);
+        if (listItemStyle is not null)
+        {
+            bases.Styles.Remove(listItemStyle);
+            bases.Styles.Insert(0, listItemStyle = ListItemStyle(typography.RowHeight));
+        }
+        BuildHeader();
+        listHeader.Width = MinimumListWidth();
+        BuildRows(selected);
+        if (scroll is not null && offset != default)
+            Dispatcher.UIThread.Post(() =>
+            {
+                scroll.Offset = new Vector(Math.Min(offset.X, Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width)),
+                    Math.Min(offset.Y, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));
+            }, DispatcherPriority.Loaded);
+    }
+
+    private static Style ListItemStyle(double rowHeight) => new(s => s.OfType<ListBoxItem>())
+    {
+        Setters = { new Setter(ListBoxItem.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+            new Setter(ListBoxItem.PaddingProperty, new Thickness(0)), new Setter(ListBoxItem.MinHeightProperty, rowHeight) }
+    };
+
+    // The original writes its Environment, FontSize included, when the form closes; the zoom follows that rule: the
+    // profile is written once per change, not on every notch, and an error must not hold the exit.
+    private void SaveZoomSize()
+    {
+        if (!zoomChanged || loadFailed || profilePending || writing) return;
+        zoomChanged = false;
+        var store = this.store; var next = library;
+        var saving = Task.Run(() =>
+        {
+            try { store.Save(next); }
+            catch (Exception ex) { AppLog.Warning("zoom.not_saved", ex); }
+        });
+        if (!saving.Wait(TimeSpan.FromSeconds(2))) AppLog.Warning("zoom.save.slow");
+    }
+
     // As the original's toolbar buttons: all groups at once; the sections stay open so the groups remain visible.
     private void SetGroupsCollapsed(bool collapse)
     {
@@ -1018,7 +1121,10 @@ public sealed partial class MainWindow : Window
             });
             if (closed) return;
             loadSeconds = watch.Elapsed.TotalSeconds;
+            // A zoom not yet written to the profile is a change of this session: a reload of the list must not drop it.
+            var zoomSize = zoomChanged ? library.Appearance.List.Size : (double?)null;
             library = loaded;
+            if (zoomSize is { } size) library = library with { Appearance = library.Appearance with { List = library.Appearance.List with { Size = size } } };
             if (!initialListLoaded) _ = CheckUpdatesAsync(library.UpdateMode, library.UpdateRepository, library.KeepVersions);
             initialListLoaded = true;
             savedDefaultList = defaultList;

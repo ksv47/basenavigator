@@ -12,6 +12,12 @@ public sealed record LaunchRecord(string Source, Guid Id, string Name, bool Desi
     public bool PersistentIdentity { get; init; } = true;
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
 }
+/// <summary>A base marked with one of the nine bookmarks of a list, as the original's «Закладка N» (Index 1–9). The mark is
+/// local, like a favorite: it is kept per source of the list and never written into the .v8i.</summary>
+public sealed record Bookmark(string Source, int Index, Guid Id)
+{
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
+}
 /// <summary>List view of one source: the selected row and closed groups, restored on the next start.</summary>
 public sealed record ListView(string Source)
 {
@@ -25,6 +31,8 @@ public sealed record Activity
     public int Version { get; init; } = 1;
     public List<Favorite> Favorites { get; init; } = [];
     public List<LaunchRecord> History { get; init; } = [];
+    /// <summary>«Закладки 1–9» of each list: one base per slot, each base at most in one slot.</summary>
+    [JsonConverter(typeof(BookmarkListConverter))] public List<Bookmark> Bookmarks { get; init; } = [];
     [JsonConverter(typeof(ListViewsConverter))] public List<ListView> Views { get; init; } = [];
     /// <summary>Sorting and visible columns, common to all lists as in the original.</summary>
     [JsonConverter(typeof(ListColumnsConverter))] public ListColumns Columns { get; init; } = new();
@@ -60,6 +68,39 @@ public sealed class ListViewsConverter : JsonConverter<List<ListView>>
     }
 }
 
+/// <summary>The bookmarks are a convenience like the views: a damaged or duplicated record is dropped instead of blocking
+/// favorites, history and the other bookmarks.</summary>
+public sealed class BookmarkListConverter : JsonConverter<List<Bookmark>>
+{
+    public override bool HandleNull => true;
+
+    public override List<Bookmark> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null) return [];
+        using var document = JsonDocument.ParseValue(ref reader);
+        var bookmarks = new List<Bookmark>();
+        if (document.RootElement.ValueKind != JsonValueKind.Array) return bookmarks;
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            Bookmark? bookmark;
+            try { bookmark = item.Deserialize<Bookmark>(); }
+            catch (JsonException) { continue; }
+            if (bookmark is null || string.IsNullOrEmpty(bookmark.Source) || bookmark.Index is < 1 or > 9 || bookmark.Id == Guid.Empty) continue;
+            // One slot per base and one base per slot, also for a file written by an older or a broken version.
+            if (bookmarks.Any(x => x.Source == bookmark.Source && (x.Index == bookmark.Index || x.Id == bookmark.Id))) continue;
+            bookmarks.Add(bookmark);
+        }
+        return bookmarks;
+    }
+
+    public override void Write(Utf8JsonWriter writer, List<Bookmark> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        foreach (var bookmark in value) JsonSerializer.Serialize(writer, bookmark);
+        writer.WriteEndArray();
+    }
+}
+
 /// <summary>Local preferences, independent of the shared list. Mutations reread under an exclusive lock.</summary>
 public sealed class ActivityStore(string settingsPath)
 {
@@ -82,6 +123,7 @@ public sealed class ActivityStore(string settingsPath)
             data = JsonSerializer.Deserialize<Activity>(File.ReadAllText(PathName))
                 ?? throw new InvalidDataException("Пустой файл избранного и истории.");
             if (data.Views is null) data = data with { Views = [] };
+            if (data.Bookmarks is null) data = data with { Bookmarks = [] };
             if (data.Columns is null) data = data with { Columns = new() };
         }
         catch (JsonException ex) { throw new InvalidDataException("Файл избранного и истории содержит некорректный JSON.", ex); }
@@ -91,7 +133,8 @@ public sealed class ActivityStore(string settingsPath)
 
     private Activity Relocated(Activity data, ProfileRelocation? profileMove)
     {
-        var keys = data.Favorites.Select(x => x.Source).Concat(data.History.Select(x => x.Source)).Concat(data.Views.Select(x => x.Source)).ToArray();
+        var keys = data.Favorites.Select(x => x.Source).Concat(data.History.Select(x => x.Source)).Concat(data.Views.Select(x => x.Source))
+            .Concat(data.Bookmarks.Select(x => x.Source)).ToArray();
         var moved = ProfileRelocation.Detect(data.ProfilePath, keys, settingsPath);
         // Files of 0.2.0.19 without any local record carry no anchor; use the move of the same profile.
         if (moved is null && data.ProfilePath is null && !keys.Any(x => x.StartsWith("local:", StringComparison.Ordinal)))
@@ -162,6 +205,54 @@ public sealed class ActivityStore(string settingsPath)
         });
         return (result, enabled);
     }
+
+    /// <summary>«Метка» of the original: a marked base loses its mark, an unmarked one gets the first free slot. Index 0 —
+    /// nothing was assigned: Removed tells the mark was taken away, otherwise all nine slots are taken.</summary>
+    public (Activity Activity, int Index, bool Removed) ToggleBookmark(string source, Guid id)
+    {
+        var index = 0;
+        var removed = false;
+        var result = Change(data =>
+        {
+            if (data.Bookmarks.Any(x => x.Source == source && x.Id == id))
+            {
+                removed = true;
+                return data with { Bookmarks = [.. data.Bookmarks.Where(x => x.Source != source || x.Id != id)] };
+            }
+            var used = data.Bookmarks.Where(x => x.Source == source).Select(x => x.Index).ToHashSet();
+            index = Enumerable.Range(1, 9).FirstOrDefault(x => !used.Contains(x));
+            return index == 0 ? data : data with { Bookmarks = [.. data.Bookmarks, new Bookmark(source, index, id)] };
+        });
+        return (result, index, removed);
+    }
+
+    /// <summary>«Закладка N» of the original: the same base in that slot removes the mark, another base replaces the slot,
+    /// a base marked elsewhere moves there. Cleared tells the caller that the mark was removed; ReplacedId names the base
+    /// the slot belonged to (for the confirmation of the caller).</summary>
+    public (Activity Activity, bool Cleared, Guid? ReplacedId) AssignBookmark(string source, int index, Guid id)
+    {
+        if (index is < 1 or > 9) throw new ArgumentOutOfRangeException(nameof(index), "Закладка бывает с номером 1–9.");
+        var cleared = false;
+        Guid? replaced = null;
+        var result = Change(data =>
+        {
+            var existing = data.Bookmarks.FirstOrDefault(x => x.Source == source && x.Id == id);
+            if (existing is not null && existing.Index == index)
+            {
+                cleared = true;
+                return data with { Bookmarks = [.. data.Bookmarks.Where(x => x.Source != source || x.Id != id)] };
+            }
+            replaced = data.Bookmarks.FirstOrDefault(x => x.Source == source && x.Index == index)?.Id;
+            var bookmarks = data.Bookmarks.Where(x => x.Source != source || x.Id != id && x.Index != index).ToList();
+            bookmarks.Add(new Bookmark(source, index, id));
+            return data with { Bookmarks = bookmarks };
+        });
+        return (result, cleared, replaced);
+    }
+
+    /// <summary>«Очистить закладки»: the slots of one list, the other lists keep theirs.</summary>
+    public Activity ClearBookmarks(string source) =>
+        Change(data => data with { Bookmarks = [.. data.Bookmarks.Where(x => x.Source != source)] });
 
     private Activity Change(Func<Activity, Activity> update, ProfileRelocation? profileMove = null)
     {

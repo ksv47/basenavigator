@@ -82,6 +82,28 @@ public static class PlatformVersions
     public static IReadOnlyList<Guid> InGroup(Library library, string group) =>
         library.Bases.Where(x => Groups.Contains(group, x.Group)).Select(x => x.Id).ToList();
 
+    /// <summary>The version a base has of its own: its rule, else Version= of its record with the bitness preference of
+    /// AppArch. Null when the base follows the common settings or its record names no version: «Копировать версию» of the
+    /// original (actV8CopyVersion) is offered for a base with a version of its own only.</summary>
+    public static PlatformVersionChoice? Assigned(BaseEntry entry)
+    {
+        if (entry.PlatformRule is { } rule)
+            return PlatformCatalog.IsVersion(rule.Version) ? new(rule.Version, rule.Architecture) : null;
+        return PlatformCatalog.IsVersion(entry.PlatformVersion) ? new(entry.PlatformVersion, entry.ListArchitecture) : null;
+    }
+
+    /// <summary>The version as the original's dynamic caption names it: «8.3.24.1342 (x64)». A preferred bitness gets the
+    /// same short suffix as a strict one, «автоматически» none.</summary>
+    public static string Label(PlatformVersionChoice choice) => choice.Version + (choice.Architecture switch
+    {
+        PlatformArchitecture.X86 => " (x32)",
+        PlatformArchitecture.X64 => " (x64)",
+        PlatformArchitecture.Arm64 => " (ARM64)",
+        PlatformArchitecture.PreferX86 => " (x32)",
+        PlatformArchitecture.PreferX64 => " (x64)",
+        _ => ""
+    });
+
     /// <summary>The version goes into the list (Version= of the .v8i, seen by 1C's own starter) and into the base's own rule,
     /// so that this program starts the same version whatever the common setting is; the rule keeps its unknown fields. A
     /// manually chosen client stays stored but no longer used. Returns the library and the number of bases changed.</summary>

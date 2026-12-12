@@ -11,7 +11,9 @@ public sealed class MainCommandsTests
 
     private static readonly MainCommand[] AlwaysOn =
         [MainCommand.ShortHelp, MainCommand.Search, MainCommand.SearchByName, MainCommand.SearchByConnection, MainCommand.GoToFavorites,
-         MainCommand.PlatformFilter, MainCommand.ServiceMenu, MainCommand.Reload, MainCommand.CollapseAll, MainCommand.ExpandAll];
+         MainCommand.PlatformFilter, MainCommand.ServiceMenu, MainCommand.Reload, MainCommand.CollapseAll, MainCommand.ExpandAll,
+         // The bookmark menu and the navigation/launch of a marked base need no selection; «Метка» and «Закладка N» do.
+         MainCommand.GoToBookmark, MainCommand.RunBookmark, MainCommand.BookmarksMenu];
 
     private static HashSet<MainCommand> Available(CommandState state) =>
         Enum.GetValues<MainCommand>().Where(x => MainCommands.CanExecute(x, state)).ToHashSet();
@@ -22,45 +24,48 @@ public sealed class MainCommandsTests
         { "own file base", State(SelectionKind.Base), [.. AlwaysOn, MainCommand.Snapshots, MainCommand.Launch, MainCommand.LaunchWithParameters,
             MainCommand.LaunchWithLogin, MainCommand.Designer, MainCommand.DesignerWithParameters, MainCommand.DesignerWithLogin, MainCommand.Rename,
             MainCommand.MoveToGroup, MainCommand.AddBase, MainCommand.DuplicateBase, MainCommand.AddGroup, MainCommand.Delete, MainCommand.Properties,
-            MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.AssignVersion, MainCommand.SetLock, MainCommand.RemoveLock, MainCommand.Backup,
-            MainCommand.RestoreBackup, MainCommand.OpenFolder, MainCommand.ChangeFolder, MainCommand.ClearCache, MainCommand.PropertiesMenu,
-            MainCommand.SnapshotsMenu] },
+            MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark, MainCommand.AssignVersion, MainCommand.CopyVersion, MainCommand.PasteVersion,
+            MainCommand.SetLock, MainCommand.RemoveLock, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.OpenFolder,
+            MainCommand.ChangeFolder, MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
         // The same base on a read-only list: only what does not write the list.
         { "own file base, read-only list", State(SelectionKind.Base, readOnly: true), [.. AlwaysOn, MainCommand.Snapshots, MainCommand.Launch,
             MainCommand.LaunchWithParameters, MainCommand.LaunchWithLogin, MainCommand.Designer, MainCommand.DesignerWithParameters,
-            MainCommand.DesignerWithLogin, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.SetLock,
-            MainCommand.RemoveLock, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.OpenFolder, MainCommand.ClearCache,
-            MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
+            MainCommand.DesignerWithLogin, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark, MainCommand.CopyVersion,
+            MainCommand.SetLock, MainCommand.RemoveLock, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.OpenFolder,
+            MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
         // A server base of a common list: started and viewed; the lock is set through its properties, never removed here.
         { "common server base", State(SelectionKind.Base, own: false, kind: ConnectionKind.Server), [.. AlwaysOn, MainCommand.Snapshots,
             MainCommand.Launch, MainCommand.LaunchWithParameters, MainCommand.LaunchWithLogin, MainCommand.Designer, MainCommand.DesignerWithParameters,
             MainCommand.DesignerWithLogin, MainCommand.AddBase, MainCommand.AddGroup, MainCommand.Properties, MainCommand.BaseInfo,
-            MainCommand.ToggleFavorite, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.ClearCache, MainCommand.PropertiesMenu,
-            MainCommand.SnapshotsMenu] },
+            MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark, MainCommand.CopyVersion, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.ClearCache,
+            MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
         // A file base of a common list: started, viewed, its folder opened and its lock set through the properties; nothing of
         // its record changes (Grok audit 09.11).
         { "common file base", State(SelectionKind.Base, own: false), [.. AlwaysOn, MainCommand.Snapshots, MainCommand.Launch,
             MainCommand.LaunchWithParameters, MainCommand.LaunchWithLogin, MainCommand.Designer, MainCommand.DesignerWithParameters,
             MainCommand.DesignerWithLogin, MainCommand.AddBase, MainCommand.AddGroup, MainCommand.Properties, MainCommand.BaseInfo,
-            MainCommand.ToggleFavorite, MainCommand.SetLock, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.OpenFolder,
-            MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
+            MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark, MainCommand.CopyVersion, MainCommand.SetLock, MainCommand.Backup, MainCommand.RestoreBackup,
+            MainCommand.OpenFolder, MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
         // A favorite shortcut of an own base on a writable list: what its base can, its record is the list's.
         { "own favorite shortcut", State(SelectionKind.FavoriteShortcut), [.. AlwaysOn, MainCommand.Snapshots, MainCommand.Launch,
             MainCommand.LaunchWithParameters, MainCommand.LaunchWithLogin, MainCommand.Designer, MainCommand.DesignerWithParameters,
             MainCommand.DesignerWithLogin, MainCommand.Rename, MainCommand.MoveToGroup, MainCommand.AddBase, MainCommand.DuplicateBase,
-            MainCommand.AddGroup, MainCommand.Delete, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite,
-            MainCommand.AssignVersion, MainCommand.SetLock, MainCommand.RemoveLock, MainCommand.Backup, MainCommand.RestoreBackup,
-            MainCommand.OpenFolder, MainCommand.ChangeFolder, MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
+            MainCommand.AddGroup, MainCommand.Delete, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark,
+            MainCommand.AssignVersion, MainCommand.CopyVersion, MainCommand.PasteVersion, MainCommand.SetLock, MainCommand.RemoveLock,
+            MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.OpenFolder, MainCommand.ChangeFolder, MainCommand.ClearCache,
+            MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
         // A web base: no configurator, no folder, no backup, no lock.
         { "own web base", State(SelectionKind.Base, kind: ConnectionKind.Web), [.. AlwaysOn, MainCommand.Snapshots, MainCommand.Launch,
             MainCommand.LaunchWithParameters, MainCommand.LaunchWithLogin, MainCommand.Rename, MainCommand.MoveToGroup, MainCommand.AddBase,
-            MainCommand.AddGroup, MainCommand.Delete, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite,
-            MainCommand.AssignVersion, MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
+            MainCommand.AddGroup, MainCommand.Delete, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark,
+            MainCommand.AssignVersion, MainCommand.CopyVersion, MainCommand.PasteVersion, MainCommand.ClearCache, MainCommand.PropertiesMenu,
+            MainCommand.SnapshotsMenu] },
         // A favorite shortcut on a read-only list: it still leaves «Избранное» (the profile, not the .v8i).
         { "favorite shortcut, read-only list", State(SelectionKind.FavoriteShortcut, readOnly: true), [.. AlwaysOn, MainCommand.Snapshots,
             MainCommand.Launch, MainCommand.LaunchWithParameters, MainCommand.LaunchWithLogin, MainCommand.Designer, MainCommand.DesignerWithParameters,
-            MainCommand.DesignerWithLogin, MainCommand.Delete, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite,
-            MainCommand.SetLock, MainCommand.RemoveLock, MainCommand.Backup, MainCommand.RestoreBackup, MainCommand.OpenFolder,
+            MainCommand.DesignerWithLogin, MainCommand.Delete, MainCommand.Properties, MainCommand.BaseInfo, MainCommand.ToggleFavorite, MainCommand.ToggleBookmark, MainCommand.AssignBookmark,
+            MainCommand.CopyVersion, MainCommand.SetLock, MainCommand.RemoveLock, MainCommand.Backup, MainCommand.RestoreBackup,
+            MainCommand.OpenFolder,
             MainCommand.ClearCache, MainCommand.PropertiesMenu, MainCommand.SnapshotsMenu] },
         // A group with a folder: its properties, name, version and removal; the folder opens.
         { "own group with a folder", State(SelectionKind.Group, groupFolder: true), [.. AlwaysOn, MainCommand.Snapshots, MainCommand.Rename,

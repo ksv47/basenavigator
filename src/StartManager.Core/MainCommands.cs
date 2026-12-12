@@ -22,7 +22,8 @@ public enum MainCommand
     ShortHelp, Search, SearchByName, SearchByConnection, GoToFavorites, Snapshots, PlatformFilter, ServiceMenu,
     Launch, LaunchWithParameters, LaunchWithLogin, Designer, DesignerWithParameters, DesignerWithLogin,
     Rename, MoveToGroup, AddBase, DuplicateBase, AddGroup, Delete, Properties, BaseInfo, Reload, ToggleFavorite,
-    AssignVersion, SetLock, RemoveLock, Backup, RestoreBackup, OpenFolder, ChangeFolder, CollapseAll, ExpandAll,
+    ToggleBookmark, AssignBookmark, GoToBookmark, RunBookmark, BookmarksMenu,
+    AssignVersion, CopyVersion, PasteVersion, SetLock, RemoveLock, Backup, RestoreBackup, OpenFolder, ChangeFolder, CollapseAll, ExpandAll,
     ClearCache, PropertiesMenu, SnapshotsMenu
 }
 
@@ -96,8 +97,18 @@ public static class MainCommands
         new(MainCommand.Reload, "Перечитать список баз", "Перечитать список баз", ShortcutCommand.Reload, Always),
         // Favorites are kept in the profile: a read-only list keeps them.
         new(MainCommand.ToggleFavorite, "Добавить в избранное", "Добавить в избранное", ShortcutCommand.ToggleFavorite, Base),
+        // The original's «Метка» and «Закладка N» (actSetBookmark, actBookmark1..9): local marks of a base, kept in the profile.
+        new(MainCommand.ToggleBookmark, "Поставить или снять метку закладки", "Поставить или снять метку закладки", ShortcutCommand.ToggleBookmark, Base),
+        new(MainCommand.AssignBookmark, "Поставить закладку 1–9", "Поставить закладку 1–9", ShortcutCommand.AssignBookmark, Base),
+        new(MainCommand.GoToBookmark, "Перейти на закладку 1–9", "Перейти на закладку 1–9", ShortcutCommand.GoToBookmark, Always),
+        new(MainCommand.RunBookmark, "Запустить базу с закладкой 1–9", "Запустить базу с закладкой 1–9", ShortcutCommand.RunBookmark, Always),
+        new(MainCommand.BookmarksMenu, "Меню закладок", "Меню закладок", ShortcutCommand.BookmarksMenu, Always),
         new(MainCommand.AssignVersion, "Назначить версию…", "Назначить версию", ShortcutCommand.AssignVersion,
             s => s.Ready && !s.ReadOnly && s.Own && (s.Entry || s.Selection == SelectionKind.Group)),
+        // The original's actV8CopyVersion/actV8PastVersion: copying reads a base (a common list's too), pasting writes the
+        // open list, so a common base and a read-only list keep the paste unavailable.
+        new(MainCommand.CopyVersion, "Копировать версию", "Копировать версию платформы базы", ShortcutCommand.CopyVersion, Base),
+        new(MainCommand.PasteVersion, "Вставить версию", "Вставить скопированную версию платформы", ShortcutCommand.PasteVersion, ChangesOwnBase),
         // Setting a lock opens the properties on their page «Блокировка» (a common base too); removing deletes the lock file.
         new(MainCommand.SetLock, "Установить блокировку информационной базы…", "Установить блокировку информационной базы", ShortcutCommand.SetLock,
             s => Base(s) && s.Kind == ConnectionKind.File),
@@ -193,6 +204,9 @@ public static class MainCommands
             MainCommand.Properties => group && !s.Own ? CommandRefusal.CommonGroup : CommandRefusal.None,
             MainCommand.BaseInfo => s.Entry ? CommandRefusal.None : CommandRefusal.ChooseBase,
             MainCommand.AssignVersion => Change(s.Entry, true),
+            // Copying changes nothing; a pasted version writes the record and the rule, as a move does.
+            MainCommand.CopyVersion => CommandRefusal.None,
+            MainCommand.PasteVersion => Change(s.Entry, false),
             // Ctrl+Alt+L on a server or web base opened the properties on «Блокировка», which said only this (decision 08.11).
             MainCommand.SetLock => s.Entry ? CommandRefusal.SetLockKind : CommandRefusal.None,
             MainCommand.RemoveLock => !s.Entry ? CommandRefusal.None : s.Kind != ConnectionKind.File ? CommandRefusal.FileLock : CommandRefusal.CommonBase,

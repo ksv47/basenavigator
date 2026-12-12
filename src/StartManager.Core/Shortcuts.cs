@@ -7,10 +7,15 @@ public enum ShortcutModifiers { None = 0, Ctrl = 1, Shift = 2, Alt = 4 }
 public sealed record Shortcut(string Key, ShortcutModifiers Modifiers = ShortcutModifiers.None)
 {
     /// <summary>As the original shows a key everywhere (VCL ShortCutToText): Shift+Ctrl+Alt+, «Ins», «Del» — Shift+Ctrl+F8,
-    /// Alt+Enter, Ins. The help, the menus and the toolbar hints all use this one text (Grok audit 09.11, P3).</summary>
-    public override string ToString() =>
-        (Modifiers.HasFlag(ShortcutModifiers.Shift) ? "Shift+" : "") + (Modifiers.HasFlag(ShortcutModifiers.Ctrl) ? "Ctrl+" : "") +
-        (Modifiers.HasFlag(ShortcutModifiers.Alt) ? "Alt+" : "") + Key switch { "Insert" => "Ins", "Delete" => "Del", var name => name };
+    /// Alt+Enter, Ins. The help, the menus and the toolbar hints all use this one text (Grok audit 09.11, P3). Digits of the
+    /// top row are shown as the original shows its bookmark keys: Ctrl+1, not Ctrl+D1.</summary>
+    public override string ToString()
+    {
+        var key = Key.Length == 2 && Key[0] == 'D' && char.IsAsciiDigit(Key[1]) ? Key[1..]
+            : Key switch { "Insert" => "Ins", "Delete" => "Del", var name => name };
+        return (Modifiers.HasFlag(ShortcutModifiers.Shift) ? "Shift+" : "") + (Modifiers.HasFlag(ShortcutModifiers.Ctrl) ? "Ctrl+" : "") +
+            (Modifiers.HasFlag(ShortcutModifiers.Alt) ? "Alt+" : "") + key;
+    }
 }
 
 /// <summary>The keys of the main window. Window keys are handled before any control (the search field too); list keys only
@@ -22,7 +27,8 @@ public enum ShortcutCommand
     ShortHelp, Search, SearchByName, SearchByConnection, GoToFavorites, Snapshots, PlatformFilter, ServiceMenu,
     Launch, LaunchWithParameters, LaunchWithLogin, Designer, DesignerWithParameters, DesignerWithLogin,
     Rename, MoveToGroup, AddBase, DuplicateBase, AddGroup, Delete, Properties, BaseInfo, Reload, ToggleFavorite,
-    AssignVersion, SetLock, RemoveLock, Backup, RestoreBackup, OpenFolder, ChangeFolder, CollapseAll, ExpandAll
+    ToggleBookmark, AssignBookmark, GoToBookmark, RunBookmark, BookmarksMenu,
+    AssignVersion, CopyVersion, PasteVersion, SetLock, RemoveLock, Backup, RestoreBackup, OpenFolder, ChangeFolder, CollapseAll, ExpandAll
 }
 
 public sealed record ShortcutBinding(ShortcutCommand Command, ShortcutScope Scope, Shortcut Shortcut);
@@ -32,6 +38,18 @@ public sealed record ShortcutBinding(ShortcutCommand Command, ShortcutScope Scop
 public static class Shortcuts
 {
     private const ShortcutModifiers Ctrl = ShortcutModifiers.Ctrl, Shift = ShortcutModifiers.Shift, Alt = ShortcutModifiers.Alt;
+
+    // The original's bookmark actions of one digit: Shift+Ctrl+N marks the focused base, Ctrl+N goes to the bookmark,
+    // Alt+N starts the marked base (actBookmark1..9, actGotoBookmark1..9, actBookmarkRun1..9 of smMainForm.dfm).
+    private static readonly ShortcutBinding[] BookmarkDigitKeys =
+    [
+        .. Enumerable.Range(1, 9).SelectMany(i => new[]
+        {
+            Window(ShortcutCommand.AssignBookmark, "D" + i, Ctrl | Shift),
+            Window(ShortcutCommand.GoToBookmark, "D" + i, Ctrl),
+            Window(ShortcutCommand.RunBookmark, "D" + i, Alt),
+        })
+    ];
 
     public static IReadOnlyList<ShortcutBinding> All { get; } =
     [
@@ -60,7 +78,13 @@ public static class Shortcuts
         Window(ShortcutCommand.BaseInfo, "I", Ctrl | Alt),
         Window(ShortcutCommand.Reload, "F5"),
         List(ShortcutCommand.ToggleFavorite, "F8"), Window(ShortcutCommand.ToggleFavorite, "D", Ctrl),
+        // The original's «Метка» (Ctrl+Shift+P), the bookmark menu (Ctrl+E) and the digits of the bookmark actions.
+        Window(ShortcutCommand.ToggleBookmark, "P", Ctrl | Shift),
+        Window(ShortcutCommand.BookmarksMenu, "E", Ctrl),
+        .. BookmarkDigitKeys,
         Window(ShortcutCommand.AssignVersion, "F8", Ctrl | Shift),
+        // The original's actV8CopyVersion/actV8PastVersion: Ctrl+Shift+C/V set on the actions when the form is created.
+        List(ShortcutCommand.CopyVersion, "C", Ctrl | Shift), List(ShortcutCommand.PasteVersion, "V", Ctrl | Shift),
         Window(ShortcutCommand.SetLock, "L", Ctrl | Alt),
         Window(ShortcutCommand.RemoveLock, "U", Ctrl | Alt),
         Window(ShortcutCommand.Backup, "F5", Ctrl | Shift),

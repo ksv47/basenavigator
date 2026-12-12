@@ -74,6 +74,16 @@ internal static class UiColors
     // Neutral greys traced from the original's icons: exact in the light theme, the muted light grey on the dark surface.
     private static readonly Dictionary<string, SolidColorBrush> Greys = [];
     private static bool dark;
+    // «Назначить цвет» of the original: its palette is fixed and reads on both themes (the fills of its own category icons).
+    private static readonly Dictionary<int, SolidColorBrush> CategoryBrushes = [];
+    /// <summary>The brush of a base category (1–7), null for «Стандартный» and unknown numbers.</summary>
+    public static IBrush? CategoryBrush(int category)
+    {
+        if (BaseCategory.Color(category) is not { } color) return null;
+        if (!CategoryBrushes.TryGetValue(category, out var brush))
+            CategoryBrushes[category] = brush = new SolidColorBrush(Color.Parse(color));
+        return brush;
+    }
     public static IBrush Grey(string color)
     {
         if (!Greys.TryGetValue(color, out var brush)) Greys[color] = brush = new SolidColorBrush(Color.Parse(dark ? "#B2BECB" : color));

@@ -51,7 +51,12 @@ public sealed class RelocationTests : IDisposable
         File.WriteAllText(Settings(oldRoot), JsonSerializer.Serialize(profile));
         var favorites = new List<Favorite> { new(ActivityStore.Source("", List(oldRoot)), SharedId), new(ActivityStore.Source("", Network), SharedId) };
         if (withLocalHistory) favorites.Add(new(local, LocalId));
-        File.WriteAllText(Settings(oldRoot) + ".activity.json", JsonSerializer.Serialize(new Activity { Favorites = favorites }));
+        var bookmarks = new List<Bookmark>
+        {
+            new(ActivityStore.Source("", List(oldRoot)), 1, SharedId),
+            new(ActivityStore.Source("", Network), 2, SharedId)
+        };
+        File.WriteAllText(Settings(oldRoot) + ".activity.json", JsonSerializer.Serialize(new Activity { Favorites = favorites, Bookmarks = bookmarks }));
     }
 
     private void Move()
@@ -83,6 +88,11 @@ public sealed class RelocationTests : IDisposable
         Assert.Contains(ActivityStore.Source(settings, ""), favorites);
         Assert.Contains(ActivityStore.Source("", List(newRoot)), favorites);
         Assert.Contains(ActivityStore.Source("", Network), favorites);
+
+        // The bookmark slots follow the lists that moved; the network list keeps its own source.
+        var bookmarks = new ActivityStore(settings).Load().Bookmarks;
+        Assert.Contains(new Bookmark(ActivityStore.Source("", List(newRoot)), 1, SharedId), bookmarks);
+        Assert.Contains(new Bookmark(ActivityStore.Source("", Network), 2, SharedId), bookmarks);
     }
 
     [Fact] public void ProfileInAHomeFolderDoesNotMoveThePathsAroundIt()

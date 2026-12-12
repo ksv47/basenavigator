@@ -29,6 +29,10 @@ public sealed record BaseEntry
     public string PlatformVersion { get; init; } = "";
     public PlatformRule? PlatformRule { get; init; }
     public string Comment { get; init; } = "";
+    /// <summary>«Назначить цвет» of the original's base menu (ItemSetColorCategory): 1–7 is a colour of its palette
+    /// (see <see cref="BaseCategory"/>), 0 is «Стандартный». Local, like the comment: the original keeps it in its own
+    /// config by the base ID (V8CnfWriteCategoryIcon, _Unit188.pas:3857), never in the .v8i.</summary>
+    public int Category { get; init; }
     /// <summary>«Конфигурация:» of the page «Сведения» (edtConfig of the original, its Descr from v8updates.lst): typed by hand
     /// until the choice from the list of updates is made (decision of the user 14.10.2026). Local, like the comment.</summary>
     public string Configuration { get; init; } = "";
@@ -121,6 +125,7 @@ public sealed record BaseEntry
             throw new ArgumentException("Сведения о конфигурации содержат недопустимые символы.");
         if (!Enum.IsDefined(Kind)) throw new ArgumentException("Неизвестный тип подключения.");
         if (DoubleClick is { } action && !Enum.IsDefined(action)) throw new ArgumentException("Неизвестное действие при двойном щелчке.");
+        if (Category is < 0 or > BaseCategory.Max) throw new ArgumentException("Повреждена категория базы.");
         if (UseProxy is { } proxy && !Enum.IsDefined(proxy)) throw new ArgumentException("Неизвестный способ использования прокси.");
         if (ConnectionSpeed is not (null or "" or "Normal" or "Low")) throw new ArgumentException("Неизвестная скорость соединения.");
         if (ProxyServer is null || ProxyPort is null || ProxyUser is null || ListProxyPassword is null || ListUseProxy is null ||
@@ -281,6 +286,7 @@ public static class BaseEdit
         var now = current.ToDictionary(x => x.Id);
         return [.. read.Select(x => now.TryGetValue(x.Id, out var was)
             ? x with { Executable = was.Executable, PlatformRule = was.PlatformRule, DisallowDelete = was.DisallowDelete, DoubleClick = was.DoubleClick, RunAsAdmin = was.RunAsAdmin, CheckServerAgent = was.CheckServerAgent, ManagedApplication = was.ManagedApplication,
+                Category = was.Category,
                 Configuration = was.Configuration, ConfigurationRelease = was.ConfigurationRelease, ConfigurationId = was.ConfigurationId,
                 BackupScriptId = was.BackupScriptId, BackupFolder = was.BackupFolder, BackupPrefix = was.BackupPrefix, Extra = was.Extra } : x)];
     }
@@ -320,6 +326,7 @@ public static class BaseEdit
             Name = Pick(x => x.Name), Group = Pick(x => x.Group),
             Kind = connection ? edited.Kind : now.Kind, Location = connection ? edited.Location : now.Location,
             Executable = Pick(x => x.Executable), PlatformRule = rule, Comment = Pick(x => x.Comment),
+            Category = Pick(x => x.Category),
             Configuration = Pick(x => x.Configuration), ConfigurationRelease = Pick(x => x.ConfigurationRelease), ConfigurationId = Pick(x => x.ConfigurationId),
             AdditionalParameters = parameters.AdditionalParameters, ListParameters = parameters.ListParameters, ExternalProcessing = Pick(x => x.ExternalProcessing),
             Authentication = authentication, AskCredentials = Pick(x => x.AskCredentials),

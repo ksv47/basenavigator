@@ -236,7 +236,7 @@ public sealed class V8iStore(string path)
                 if (entries.TryGetValue(id, out var conflict)) throw new InvalidDataException($"Повторяющийся ID у записей «{conflict.Name}» и «{section.Name}». Исправьте конфликт в копии списка.");
                 var preferences = settings.Bases.FirstOrDefault(x => x.Id == id);
                 bases.Add(entry with { Id = id, Executable = preferences?.Executable ?? "", PlatformRule = preferences?.PlatformRule,
-                    Comment = preferences?.Comment ?? "", Configuration = preferences?.Configuration ?? "",
+                    Comment = preferences?.Comment ?? "", Category = preferences?.Category ?? 0, Configuration = preferences?.Configuration ?? "",
                     ConfigurationRelease = preferences?.ConfigurationRelease ?? "", ConfigurationId = preferences?.ConfigurationId ?? "", AdditionalParameters = preferences?.AdditionalParameters,
                     ListParameters = section.Get(ParametersKey) ?? "",
                     ExternalProcessing = preferences?.ExternalProcessing ?? "", Authentication = preferences?.Authentication,

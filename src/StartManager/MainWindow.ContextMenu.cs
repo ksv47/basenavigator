@@ -97,6 +97,8 @@ public sealed partial class MainWindow
                 ShortcutCommand.ToggleFavorite => ToggleFavorite,
                 ShortcutCommand.Rename => () => EditEntryLabel(false),
                 ShortcutCommand.MoveToGroup => () => EditEntryLabel(true),
+                ShortcutCommand.CopyVersion => CopyVersion,
+                ShortcutCommand.PasteVersion => PasteVersion,
                 ShortcutCommand.AddBase => async () => await AddBase(),
                 ShortcutCommand.AddGroup => () => EditGroup(null),
                 ShortcutCommand.DuplicateBase => DuplicateBase,
@@ -165,6 +167,27 @@ public sealed partial class MainWindow
         // The items of the table of commands: the same caption, key and availability as the toolbar and the keys.
         MenuItem Command(MainCommand command, string icon, System.Action action, string? caption = null) =>
             CommandItem(command, state, action, icon, caption, SelectTarget);
+        // «Назначить цвет»: a sample of the colour in place of the icons of the menu; «Стандартный» is an empty frame.
+        static Control Swatch(string? color) => new Border
+        {
+            Width = 14, Height = 9, CornerRadius = new CornerRadius(2),
+            Background = color is null ? Brushes.Transparent : new SolidColorBrush(Color.Parse(color)),
+            BorderBrush = UiColors.Muted, BorderThickness = new Thickness(color is null ? 1 : 0),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+        };
+        // The icon of the submenu itself: the four colours of the palette in a square, as a sign of a colour choice.
+        static Control Palette()
+        {
+            var grid = new Grid { Width = 14, Height = 14, RowDefinitions = new RowDefinitions("*,*"), ColumnDefinitions = new ColumnDefinitions("*,*") };
+            var colors = new[] { "#E65363", "#44C25E", "#4FAFF0", "#CA7038" };
+            for (var index = 0; index < colors.Length; index++)
+            {
+                var cell = new Border { Background = new SolidColorBrush(Color.Parse(colors[index])) };
+                Grid.SetRow(cell, index / 2); Grid.SetColumn(cell, index % 2);
+                grid.Children.Add(cell);
+            }
+            return grid;
+        }
         var items = new List<Control>();
         if (entry is not null)
         {
@@ -209,6 +232,28 @@ public sealed partial class MainWindow
             {
                 // As in the original: clearing the temporary files and the 1C folders of this base.
                 items.Add(Command(MainCommand.ClearCache, "clear", () => Avalonia.Threading.Dispatcher.UIThread.Post(ClearBaseCache)));
+                // The original's «Назначить цвет» (ItemSetColorCategory) comes before «Открыть каталог» and «Копировать»:
+                // a submenu with the colour names of the original. A common list's base has no local settings here, so it is disabled.
+                MenuItem Colour(int value, string label, string? color)
+                {
+                    var item = new MenuItem
+                    {
+                        Header = MenuHeader(label), Icon = Swatch(color), Classes = { "scaled" },
+                        ToggleType = MenuItemToggleType.Radio, GroupName = "base-category", IsChecked = entry.Category == value,
+                        IsEnabled = ready && own
+                    };
+                    AutomationProperties.SetName(item, label);
+                    item.Click += (_, _) => { if (SelectTarget()) AssignCategory(value); };
+                    return item;
+                }
+                var colours = new List<Control>();
+                for (var value = 1; value <= BaseCategory.Max; value++)
+                    colours.Add(Colour(value, BaseCategory.Name(value)!, BaseCategory.Color(value)));
+                colours.Add(new Separator());
+                colours.Add(Colour(0, "<Стандартный>", null));
+                var category = new MenuItem { Header = MenuHeader("Назначить цвет"), Icon = Palette(), Classes = { "scaled" },
+                    IsEnabled = ready && own, ItemsSource = colours };
+                AutomationProperties.SetName(category, "Назначить цвет"); items.Add(category);
                 var folders = new MenuItem { Header = MenuHeader("Открыть каталог"), Icon = UiIcons.Create("folder", typography.IconSize), Classes = { "scaled" } };
                 AutomationProperties.SetName(folders, "Открыть каталог");
                 folders.ItemsSource = new[]
@@ -228,6 +273,26 @@ public sealed partial class MainWindow
             }
             items.Add(new Separator());
             items.Add(Command(MainCommand.AssignVersion, "edit", AssignVersion));
+            // «Копировать версию» / «Вставить версию» of the original's platform menu (actV8CopyVersion, actV8PastVersion):
+            // the caption names the version, as its dynamic captions do; the copied version lives in this window only.
+            if (entry is not null)
+            {
+                var assigned = PlatformVersions.Assigned(entry);
+                var copy = Item(assigned is { } version ? $"Копировать версию ( {PlatformVersions.Label(version)} )" : "Копировать версию",
+                    "copy", MainCommands.KeyText(MainCommand.CopyVersion), ready && assigned is not null, CopyVersion);
+                var copyTip = assigned is null ? "У базы нет собственной версии платформы: сначала назначьте её."
+                    : !ready ? "Список занят: дождитесь завершения операции." : null;
+                if (copyTip is not null) { ToolTip.SetTip(copy, copyTip); ToolTip.SetShowOnDisabled(copy, true); }
+                items.Add(copy);
+                var paste = Item(copiedVersion is { } copied ? $"Вставить версию ( {PlatformVersions.Label(copied)} )" : "Вставить версию",
+                    "paste", MainCommands.KeyText(MainCommand.PasteVersion), ready && own && !state.ReadOnly && copiedVersion is not null, PasteVersion);
+                var pasteTip = copiedVersion is null ? "Сначала скопируйте версию другой базы."
+                    : !ready ? "Список занят: дождитесь завершения операции."
+                    : CommonOf(entry) is not null ? "База общего списка: версия меняется только в самом списке."
+                    : state.ReadOnly ? "Список только для чтения: версия не меняется." : null;
+                if (pasteTip is not null) { ToolTip.SetTip(paste, pasteTip); ToolTip.SetShowOnDisabled(paste, true); }
+                items.Add(paste);
+            }
             // As the original's pbV8ContextGroup: «Свойства группы» (actProperty) for a group too.
             items.Add(Command(MainCommand.Properties, "edit", EditSelected, group ? "Свойства группы…" : null));
             // As the original: «Сводная информация» after a separator at the end of the base's menu.

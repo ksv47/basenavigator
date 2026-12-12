@@ -23,8 +23,8 @@ public sealed class AboutHelpTests
         var keys = Shortcuts.All.Select(x => x.Shortcut).ToList();
         // The window's handler runs first (tunnel): the same key in both scopes would never reach the list.
         Assert.Equal(keys.Count, keys.Distinct().Count());
-        // The window parses the names as Avalonia keys: only function keys, letters, Insert, Delete and Enter are used.
-        Assert.All(keys, k => Assert.Matches("^(F([1-9]|1[0-2])|[A-Z]|Insert|Delete|Enter)$", k.Key));
+        // The window parses the names as Avalonia keys: function keys, letters, digits of the bookmark keys, Insert, Delete and Enter.
+        Assert.All(keys, k => Assert.Matches("^(F([1-9]|1[0-2])|[A-Z]|D[1-9]|Insert|Delete|Enter)$", k.Key));
     }
 
     [Theory]
@@ -34,8 +34,15 @@ public sealed class AboutHelpTests
     [InlineData(ShortcutScope.List, "F4", ShortcutModifiers.Shift, ShortcutCommand.DesignerWithLogin)]
     [InlineData(ShortcutScope.Window, "F3", ShortcutModifiers.Ctrl, ShortcutCommand.LaunchWithParameters)]
     [InlineData(ShortcutScope.Window, "F8", ShortcutModifiers.Ctrl | ShortcutModifiers.Shift, ShortcutCommand.AssignVersion)]
+    [InlineData(ShortcutScope.List, "C", ShortcutModifiers.Ctrl | ShortcutModifiers.Shift, ShortcutCommand.CopyVersion)]
+    [InlineData(ShortcutScope.List, "V", ShortcutModifiers.Ctrl | ShortcutModifiers.Shift, ShortcutCommand.PasteVersion)]
     [InlineData(ShortcutScope.List, "F8", ShortcutModifiers.None, ShortcutCommand.ToggleFavorite)]
     [InlineData(ShortcutScope.Window, "D", ShortcutModifiers.Ctrl, ShortcutCommand.ToggleFavorite)]
+    [InlineData(ShortcutScope.Window, "P", ShortcutModifiers.Ctrl | ShortcutModifiers.Shift, ShortcutCommand.ToggleBookmark)]
+    [InlineData(ShortcutScope.Window, "E", ShortcutModifiers.Ctrl, ShortcutCommand.BookmarksMenu)]
+    [InlineData(ShortcutScope.Window, "D1", ShortcutModifiers.Ctrl, ShortcutCommand.GoToBookmark)]
+    [InlineData(ShortcutScope.Window, "D2", ShortcutModifiers.Ctrl | ShortcutModifiers.Shift, ShortcutCommand.AssignBookmark)]
+    [InlineData(ShortcutScope.Window, "D9", ShortcutModifiers.Alt, ShortcutCommand.RunBookmark)]
     [InlineData(ShortcutScope.Window, "Enter", ShortcutModifiers.Alt, ShortcutCommand.Properties)]
     [InlineData(ShortcutScope.List, "Insert", ShortcutModifiers.Shift, ShortcutCommand.DuplicateBase)]
     [InlineData(ShortcutScope.Window, "F11", ShortcutModifiers.None, ShortcutCommand.CollapseAll)]
@@ -64,6 +71,12 @@ public sealed class AboutHelpTests
         Assert.Contains("• F8, Ctrl+D = ", text);
         Assert.Contains("• Shift+Ctrl+F8 = Назначить версию", text);
         Assert.Contains("• Ctrl+Alt+I = Сводная информация", text);
+        // The original's bookmark keys: nine digits are shown as a range.
+        Assert.Contains("• Shift+Ctrl+P = Поставить или снять метку закладки", text);
+        Assert.Contains("• Shift+Ctrl+1…9 = Поставить базе закладку 1–9", text);
+        Assert.Contains("• Ctrl+1…9 = Перейти на закладку 1–9", text);
+        Assert.Contains("• Alt+1…9 = Запустить базу, отмеченную закладкой 1–9", text);
+        Assert.Contains("• Ctrl+E = Меню закладок", text);
         // Alt+F10 opens «Сервис», as the original's «Сервисное меню» (08.11.2026).
         Assert.Contains("• Alt+F10 = Сервисное меню", text);
         foreach (var missing in new[] { "Snegopat", "Временная блокировка", "F6", "F9", "Alt+F11" })
@@ -103,6 +116,9 @@ public sealed class AboutHelpTests
         Assert.Equal("Shift+Ctrl+Alt+F", new Shortcut("F", ShortcutModifiers.Shift | ShortcutModifiers.Alt | ShortcutModifiers.Ctrl).ToString());
         Assert.Equal("Ins", new Shortcut("Insert").ToString());
         Assert.Equal("Shift+Del", new Shortcut("Delete", ShortcutModifiers.Shift).ToString());
+        // The digits of the original's bookmark actions: Ctrl+1, not Ctrl+D1.
+        Assert.Equal("Ctrl+1", new Shortcut("D1", ShortcutModifiers.Ctrl).ToString());
+        Assert.Equal("Shift+Ctrl+9", new Shortcut("D9", ShortcutModifiers.Ctrl | ShortcutModifiers.Shift).ToString());
     }
 
     [Fact]

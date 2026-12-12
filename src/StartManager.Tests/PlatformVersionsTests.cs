@@ -100,6 +100,34 @@ public sealed class PlatformVersionsTests : IDisposable
         Assert.Equal(new PlatformVersionChoice("8.3.24.1342", PlatformArchitecture.Any), PlatformVersions.Choose(x64, PlatformBitFilter.X64, false));
     }
 
+    [Fact]
+    public void CopyTakesTheVersionAndBitnessOfTheBaseItself()
+    {
+        // The base's rule first: it names the release and the bitness.
+        Assert.Equal(new PlatformVersionChoice("8.3.27", PlatformArchitecture.X64),
+            PlatformVersions.Assigned(new BaseEntry { PlatformVersion = "8.3", PlatformRule = new() { Version = "8.3.27", Architecture = PlatformArchitecture.X64 } }));
+        // Without a rule: Version= of the record; AppArch stays a preference, not a strict bitness.
+        Assert.Equal(new PlatformVersionChoice("8.3.24.1342", PlatformArchitecture.Any),
+            PlatformVersions.Assigned(new BaseEntry { PlatformVersion = "8.3.24.1342" }));
+        Assert.Equal(new PlatformVersionChoice("8.3", PlatformArchitecture.PreferX86),
+            PlatformVersions.Assigned(new BaseEntry { PlatformVersion = "8.3", ListArchitecture = PlatformArchitecture.PreferX86 }));
+        // A base that follows the common settings has nothing of its own to copy; a broken version is not offered.
+        Assert.Null(PlatformVersions.Assigned(new BaseEntry()));
+        Assert.Null(PlatformVersions.Assigned(new BaseEntry { PlatformVersion = "8.3.x" }));
+        Assert.Null(PlatformVersions.Assigned(new BaseEntry { PlatformRule = new() { Version = "8.3.x" } }));
+    }
+
+    [Fact]
+    public void CopiedVersionIsShownWithItsBitness()
+    {
+        Assert.Equal("8.3.24.1342 (x64)", PlatformVersions.Label(new("8.3.24.1342", PlatformArchitecture.X64)));
+        Assert.Equal("8.3 (x32)", PlatformVersions.Label(new("8.3", PlatformArchitecture.X86)));
+        Assert.Equal("8.3.27.1989 (ARM64)", PlatformVersions.Label(new("8.3.27.1989", PlatformArchitecture.Arm64)));
+        Assert.Equal("8.3", PlatformVersions.Label(new("8.3", PlatformArchitecture.Any)));
+        // A preference is still a bitness of the caption: the pasted rule keeps it.
+        Assert.Equal("8.3 (x64)", PlatformVersions.Label(new("8.3", PlatformArchitecture.PreferX64)));
+    }
+
     [Fact] public void GroupAssignmentCoversSubgroupsAndKeepsTheRestOfTheRule()
     {
         var extra = new Dictionary<string, System.Text.Json.JsonElement> { ["Future"] = System.Text.Json.JsonDocument.Parse("1").RootElement };

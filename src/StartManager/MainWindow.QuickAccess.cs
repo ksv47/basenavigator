@@ -25,11 +25,7 @@ public sealed partial class MainWindow
     {
         collapsedSections.Remove(LibrarySection.Favorites);
         BuildRows("section:Favorites"); if (bases.SelectedItem is { } row) bases.ScrollIntoView(row);
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            bases.UpdateLayout();
-            if (bases.SelectedItem is { } selected) bases.ContainerFromItem(selected)?.Focus(Avalonia.Input.NavigationMethod.Directional);
-        }, Avalonia.Threading.DispatcherPriority.Loaded);
+        FocusSelectedRow();
     }
 
     private async Task<bool> LoadActivity()

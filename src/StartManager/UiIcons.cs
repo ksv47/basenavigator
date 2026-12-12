@@ -61,6 +61,10 @@ internal static class UiIcons
             case "star":
                 // Orange star of the original's favorites.
                 Draw("M8,1 L10.1,5.6 L15,6.1 L11.3,9.4 L12.4,14.5 L8,11.8 L3.6,14.5 L4.7,9.4 L1,6.1 L5.9,5.6 Z", "#FAB24A", true); break;
+            case "bookmark":
+                // The blue label of the original's bookmark column (a 16 px square #4A7DB1 with a white digit).
+                Draw("M3,1 H13 V15 L8,11.7 L3,15 Z", "#4A7DB1", true);
+                Draw("M4.5,2.5 H11.5 V3.5 H4.5 Z", "#FFFFFF", true); break;
             case "history":
                 // Traced from the original's «История» tab: a scroll with a curl at the top left, three lines of text
                 // and a curl at the bottom right, with its light edge pixels.

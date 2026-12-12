@@ -143,6 +143,10 @@ public sealed class ProfileRelocation
     {
         Favorites = [.. activity.Favorites.Select(x => x with { Source = Key(x.Source) }).DistinctBy(x => (x.Source, x.Id))],
         History = [.. activity.History.Select(x => x with { Source = Key(x.Source) })],
+        // The bookmarks follow their lists; a slot already written at the new place wins over the moved copy.
+        Bookmarks = [.. activity.Bookmarks.OrderBy(x => Key(x.Source) == x.Source ? 0 : 1)
+            .Select(x => x with { Source = Key(x.Source) })
+            .DistinctBy(x => (x.Source, x.Index)).DistinctBy(x => (x.Source, x.Id))],
         // Unmoved keys go first, so a view already written at the new place wins over the moved copy.
         Views = [.. activity.Views.OrderBy(x => Key(x.Source) == x.Source ? 0 : 1)
             .Select(x => x with { Source = Key(x.Source) }).DistinctBy(x => x.Source)]
