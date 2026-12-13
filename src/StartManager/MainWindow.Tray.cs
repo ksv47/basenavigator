@@ -112,7 +112,14 @@ public sealed partial class MainWindow
         {
             if (e.Property != WindowStateProperty) return;
             // The state the window returns to: hiding by minimizing must not turn a maximized window into a normal one (GLM-07).
-            if (WindowState != WindowState.Minimized) shownState = WindowState;
+            if (WindowState != WindowState.Minimized)
+            {
+                shownState = WindowState;
+                // A release found before the window was restored from the task bar waits until now (AUD-01 of 13.12). The post
+                // keeps the dialog out of the property-change notification itself.
+                if (IsVisible && !resolvingProfile && !exitRequested)
+                    Avalonia.Threading.Dispatcher.UIThread.Post(PublishPendingUpdate);
+            }
             else if (HidesToTray(TrayHideReason.Minimize)) HideToTray("minimize");
         };
         AddHandler(KeyDownEvent, (_, e) =>
@@ -235,10 +242,11 @@ public sealed partial class MainWindow
     }
 
     /// <summary>A modal dialog owned by the main window cannot open over a hidden one (Avalonia's ShowDialog refuses a non-visible
-    /// owner): a tray launch that has to ask or report brings the window back first; a start that needs no dialog stays hidden.</summary>
+    /// owner): a tray launch that has to ask or report brings the window back first; a start that needs no dialog stays hidden.
+    /// A minimized window comes back too: a dialog over it would be an unexpected window at login (AUD-01 of 13.12).</summary>
     internal void ShowForDialog()
     {
-        if (!closed && !IsVisible) ShowFromTray();
+        if (!closed && (!IsVisible || WindowState == WindowState.Minimized)) ShowFromTray();
     }
 
     /// <summary>The favorites of the open list and of the common lists, as the section «Избранное» of the main window shows them.</summary>

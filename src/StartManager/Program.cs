@@ -398,7 +398,7 @@ public sealed class App : Application
                 try
                 {
                     var options = Program.Options ?? DiagnosticArguments.Parse(desktop.Args ?? []);
-                    var window = new MainWindow(options.SettingsPath, options.ListPath);
+                    var window = new MainWindow(options.SettingsPath, options.ListPath, options.Autostart && options.Minimized);
                     desktop.MainWindow = window;
                     AppLog.Stage("startup.window.constructed");
                     // Closing the window still ends the program; with the hide settings (reports/tray-20261210) the close is

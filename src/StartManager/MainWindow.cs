@@ -23,6 +23,9 @@ public sealed partial class MainWindow : Window
     private UiTypography typography = UiTypography.Default;
     private Style? listItemStyle;
     private bool zoomChanged;
+    // The brushes of the list colours and the colour they were made from: a flip of the system theme refreshes them.
+    private readonly List<(SolidColorBrush Brush, string Color)> listColorBrushes = [];
+    private bool listColorsThemeHooked;
     // A precision touchpad sends fractions of a notch: the zoom acts on whole notches only.
     private double wheelZoom;
     private LibraryStore store;
@@ -79,7 +82,7 @@ public sealed partial class MainWindow : Window
         public override string ToString() => Name;
     }
 
-    public MainWindow(string? settingsPath = null, string? listPath = null)
+    public MainWindow(string? settingsPath = null, string? listPath = null, bool startMinimized = false)
     {
         initialListPath = listPath;
         listOverrideActive = listPath is not null;
@@ -88,6 +91,7 @@ public sealed partial class MainWindow : Window
             ?? throw new ArgumentException("Укажите файл настроек, а не корень диска."), "Recovery");
         activityStore = new(store.PathName);
         Width = 717; Height = 590; MinWidth = 664; MinHeight = 460;
+        PrepareStartup(startMinimized);
         UiTypography.FitOnScreenChanges(this);
         // The window's keys come from the table of Shortcuts (the same table «Краткая справка» lists); a key whose command
         // is not available now (MainCommands: the list is being read, nothing suitable is selected) stays unhandled.
@@ -146,7 +150,10 @@ public sealed partial class MainWindow : Window
             if (started) return;
             started = true;
             await ReloadAsync(initial: true);
-            await ShowPasswordsNotice();
+            // A start from the autostart entry stays out of the user's way: a modal notice over a minimized or hidden
+            // window would be invisible, so the notice waits for a normal start (the vault keeps it).
+            if (!startupMinimized) await ShowPasswordsNotice();
+            StartMinimizedAfterLoad();
         };
         // The exit of the icon or of the lifetime is complete once the window has closed: also when the close had to wait for the
         // offer about an unwritten local profile (second audit round, R2-01).
@@ -217,6 +224,13 @@ public sealed partial class MainWindow : Window
         var message = status.Text;
         typography = UiTypography.From(library.Appearance);
         UiColors.Apply(library.Appearance.Theme, library.Appearance.SelectionIntensity);
+        var dark = Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+        // Theme=System follows the platform: when it flips, the stored colours are made readable on the new field again.
+        if (!listColorsThemeHooked && Application.Current is { } application)
+        {
+            listColorsThemeHooked = true;
+            application.PropertyChanged += (_, e) => { if (e.Property.Name == "ActualThemeVariant") RefreshListColorBrushes(); };
+        }
         commandButtons.Clear();
         launchButtons.Clear(); designerButtons.Clear();
         bases = new(); search = new(); executable = new() { Text = library.Executable };
@@ -344,8 +358,43 @@ public sealed partial class MainWindow : Window
         bases.Styles.Add(new Style(s => s.OfType<TextBlock>()) { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.BaseText) } });
         bases.Styles.Add(new Style(s => s.OfType<TextBlock>().Class("group-label")) { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.Text) } });
         bases.Styles.Add(new Style(s => s.OfType<TextBlock>().Class("section-label")) { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.SectionText) } });
+        // «Цветовое оформление списка» of the settings: the names of «Избранное», of the platform families and of missing bases.
+        // The classes are set on the name in the row template; a selected row keeps the readable colour of the selection (the
+        // styles below come after the ordinary ones, so they win where they match). The brushes are kept, so a flip of the
+        // system theme while the window is open can make the same stored colour readable on the new field again.
+        var colored = new List<string>();
+        listColorBrushes.Clear();
+        void ColorRole(string name, string stored)
+        {
+            var brush = new SolidColorBrush(Color.Parse(ListColors.Readable(stored, dark)!));
+            bases.Styles.Add(new Style(s => s.OfType<TextBlock>().Class(name)) { Setters = { new Setter(TextBlock.ForegroundProperty, brush) } });
+            colored.Add(name); listColorBrushes.Add((brush, stored));
+        }
+        if (library.Appearance.ListColorsEnabled)
+        {
+            if (ListColors.Favorite(library.Appearance) is { } favorite) ColorRole(ListColors.FavoriteClass, favorite);
+            foreach (var family in ListColors.Branches)
+                if (ListColors.IsEnabled(library.Appearance, family) && ListColors.ColorOf(library.Appearance, family) is { } color)
+                    ColorRole(ListColors.ClassOf(family), color);
+        }
+        var missing = new Style(s => s.OfType<TextBlock>().Class(ListColors.MissingClass));
+        if (ListColors.MissingColor(library.Appearance) is { } missingColor)
+        {
+            var brush = new SolidColorBrush(Color.Parse(ListColors.Readable(missingColor, dark)!));
+            listColorBrushes.Add((brush, missingColor));
+            missing.Setters.Add(new Setter(TextBlock.ForegroundProperty, brush));
+        }
+        else missing.Setters.Add(new Setter(TextBlock.ForegroundProperty, UiColors.Error));
+        missing.Setters.Add(new Setter(TextBlock.FontWeightProperty, library.Appearance.MissingBaseBold ? FontWeight.Bold : FontWeight.Normal));
+        missing.Setters.Add(new Setter(TextBlock.FontStyleProperty, library.Appearance.MissingBaseItalic ? FontStyle.Italic : FontStyle.Normal));
+        if (library.Appearance.MissingBaseStrike)
+            missing.Setters.Add(new Setter(TextBlock.TextDecorationsProperty, TextDecorations.Strikethrough));
+        bases.Styles.Add(missing); colored.Add(ListColors.MissingClass);
         bases.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class(":selected").Descendant().OfType<TextBlock>())
         { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.SelectedText) } });
+        foreach (var name in colored)
+            bases.Styles.Add(new Style(s => s.OfType<ListBoxItem>().Class(":selected").Descendant().OfType<TextBlock>().Class(name))
+            { Setters = { new Setter(TextBlock.ForegroundProperty, UiColors.SelectedText) } });
         // The place a dragged row would take: a line above or below the row, or the frame of the group the row goes into.
         static Style DropMark(string state, Thickness border) => new(s => s.OfType<ListBoxItem>().Class(state).Template().OfType<ContentPresenter>())
         { Setters = { new Setter(ContentPresenter.BorderBrushProperty, UiColors.Selection), new Setter(ContentPresenter.BorderThicknessProperty, border) } };
@@ -408,7 +457,13 @@ public sealed partial class MainWindow : Window
             // Only the shown text: the search, the sort and the copied name use the name itself.
             else label.Text = entry is null ? item.Name : entry.ListName;
             if (entry is null) label.Classes.Add("group-label");
-            else if (information.GetValueOrDefault(entry.Id) is { BaseMissing: true }) { label.Foreground = UiColors.Error; label.FontStyle = FontStyle.Italic; }
+            else
+            {
+                // The colour classes of the settings: a missing base first, then «Избранное», then the family of the shown platform.
+                var info = information.GetValueOrDefault(entry.Id);
+                foreach (var name in ListColors.Classes(library.Appearance, item.FavoriteShortcut, info?.Platform, info is { BaseMissing: true }))
+                    label.Classes.Add(name);
+            }
             if (item.Section != LibrarySection.None) { label.Classes.Add("section-label"); label.FontWeight = FontWeight.Bold; }
             AutomationProperties.SetAutomationId(row, item.Key);
             // The release too (ListName): a large list font may cut it with the ellipsis (Grok audit 14.10).

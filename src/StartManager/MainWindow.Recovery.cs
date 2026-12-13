@@ -211,7 +211,8 @@ public sealed partial class MainWindow
         reading = true;
         // A modal dialog of this window cannot open over a hidden owner (the window was hidden in the tray while the list was
         // being read): the window comes back before the question, and a refusal is said instead of escaping an async void (GLM-01).
-        if (!IsVisible) ShowForDialog();
+        // A minimized autostart window comes back for the same reason: the question is about data that may be lost (AUD-01 of 13.12).
+        if (!IsVisible || WindowState == WindowState.Minimized) ShowForDialog();
         try { choice = await MessageBoxes.Show(this, typography, "Прерванная запись списка", "warning", body, choices, null, width: 640); }
         catch (Exception exception)
         {

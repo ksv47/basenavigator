@@ -168,4 +168,41 @@ public sealed class CommandLineTests : IDisposable
         Assert.Contains("команды обновления и ярлыка меню приложений используются отдельно", CommandLineHelp.Text);
         Assert.Contains("--no-gui без --launch (или справки, версии, команд обновления и ярлыка меню приложений) — ошибка.", CommandLineHelp.Text);
     }
+
+    [Fact]
+    public void AutostartAndMinimizedAreTheKeysOfTheAutostartEntry()
+    {
+        var simple = DiagnosticArguments.Parse(["--autostart"]);
+        Assert.True(simple.Autostart);
+        Assert.False(simple.Minimized);
+
+        var path = Path.Combine(root, "profile.json");
+        var full = DiagnosticArguments.Parse(["--autostart", "--minimized", "--settings", path, "--portable"]);
+        Assert.True(full.Autostart);
+        Assert.True(full.Minimized);
+        Assert.Equal(path, full.SettingsPath);
+        Assert.Equal(Path.Combine(new SettingsStorage().PortableDirectory, "library.json"), DiagnosticArguments.Parse(
+            ["--autostart", "--portable"]).SettingsPath);
+    }
+
+    [Theory]
+    [InlineData("--minimized")]
+    [InlineData("--autostart", "--launch", "11111111-1111-1111-1111-111111111111")]
+    [InlineData("--autostart", "--no-gui")]
+    [InlineData("--autostart", "--update")]
+    [InlineData("--autostart", "--install-desktop")]
+    [InlineData("--autostart", "--help")]
+    [InlineData("--autostart", "--version")]
+    [InlineData("--autostart", "--autostart")]
+    [InlineData("--minimized", "--minimized")]
+    public void AutostartIsNotMixedWithOtherCommands(params string[] args) =>
+        Assert.Throws<ArgumentException>(() => DiagnosticArguments.Parse(args));
+
+    [Fact]
+    public void HelpDescribesTheAutostartKeys()
+    {
+        Assert.Contains("--autostart", CommandLineHelp.Text);
+        Assert.Contains("--minimized", CommandLineHelp.Text);
+        Assert.Contains("только с --autostart", CommandLineHelp.Text);
+    }
 }

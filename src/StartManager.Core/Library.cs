@@ -184,6 +184,12 @@ public sealed record Library
     public bool HideToTrayOnMinimize { get; init; }
     /// <summary>The original's chkHideOnEsc: Escape over the main window hides it to the tray.</summary>
     public bool HideToTrayOnEscape { get; init; }
+    /// <summary>«Свернуть после запуска» under «Запускать … вместе с Windows» of the original's «Общее»: the window starts
+    /// minimized; the hide-on-minimize rule then puts it into the tray when that setting and a live icon allow it. The
+    /// registration itself is a state of the machine and is read from the registry or the .desktop file, not kept here.</summary>
+    public bool AutoStartMinimized { get; init; }
+    /// <summary>«Запускать на мониторе» of the original's «Действия при запуске»: the chosen screen; null is «Автоопределение».</summary>
+    public MonitorChoice? Monitor { get; init; }
     public DoubleClickAction DoubleClick { get; init; }
     public UpdateMode UpdateMode { get; init; }
     /// <summary>owner/name of another GitHub repository with releases; empty — the default one.</summary>
@@ -500,6 +506,11 @@ public sealed class LibraryStore(string path)
             throw new InvalidDataException("Неизвестные настройки автообновления.");
         if (!Enum.IsDefined(library.AfterLaunch) || !Enum.IsDefined(library.DoubleClick))
             throw new InvalidDataException("Неизвестное действие в общих настройках.");
+        if (library.Monitor is { } monitor &&
+            (monitor.Name is null || monitor.Name.Length > MonitorChoice.MaxNameLength || monitor.Name.Any(char.IsControl) ||
+             monitor.Width is < 1 or > MonitorChoice.MaxSize || monitor.Height is < 1 or > MonitorChoice.MaxSize ||
+             Math.Abs((long)monitor.X) > MonitorChoice.MaxCoordinate || Math.Abs((long)monitor.Y) > MonitorChoice.MaxCoordinate))
+            throw new InvalidDataException("Повреждены настройки монитора.");
         library.PlatformRule?.Validate();
         if (library.Version != 1) throw new InvalidDataException("Неподдерживаемая версия настроек.");
         if (library.Appearance is null) throw new InvalidDataException("Повреждены настройки оформления.");

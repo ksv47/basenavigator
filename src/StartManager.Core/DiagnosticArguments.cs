@@ -18,6 +18,10 @@ public sealed record DiagnosticArguments(string[] ApplicationArguments, string S
     public Version? RollbackVersion { get; init; }
     /// <summary>--install-desktop / --uninstall-desktop: the program's own entry in the Linux application menu.</summary>
     public DesktopCommand Desktop { get; init; }
+    /// <summary>--autostart: this run comes from the autostart entry of the program (the original's «Запускать вместе с Windows»).</summary>
+    public bool Autostart { get; init; }
+    /// <summary>--minimized with --autostart: «Свернуть после запуска»; the window starts minimized and may go to the tray.</summary>
+    public bool Minimized { get; init; }
 
     public ShortcutRequest LaunchRequest()
     {
@@ -41,6 +45,8 @@ public sealed record DiagnosticArguments(string[] ApplicationArguments, string S
         string? list = null;
         Guid? launch = null;
         var designer = false;
+        var autostart = false;
+        var minimized = false;
         for (var i = 0; i < args.Length; i++)
         {
             var key = args[i] == "-h" ? "--help" : args[i];
@@ -74,6 +80,8 @@ public sealed record DiagnosticArguments(string[] ApplicationArguments, string S
                 portable = key == "--portable";
                 continue;
             }
+            if (key == "--autostart") { autostart = true; continue; }
+            if (key == "--minimized") { minimized = true; continue; }
             if (key == "--single-instance") { singleInstance = true; continue; }
             if (key is not ("--log-level" or "--log-dir" or "--settings" or "--list" or "--launch" or "--mode") ||
                 i + 1 >= args.Length || args[i + 1] == "-h" || args[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -119,6 +127,10 @@ public sealed record DiagnosticArguments(string[] ApplicationArguments, string S
             }
         }
         var application = remaining.ToArray();
+        if (minimized && !autostart)
+            throw new ArgumentException("--minimized используется только вместе с --autostart.");
+        if (autostart && (help || version || noGui || update != UpdateCommand.None || desktop != DesktopCommand.None || launch is not null))
+            throw new ArgumentException("--autostart открывает главное окно и не сочетается с командами, --launch и --no-gui.");
         if (help || version || update != UpdateCommand.None || desktop != DesktopCommand.None)
         {
             if ((help ? 1 : 0) + (version ? 1 : 0) + (update != UpdateCommand.None ? 1 : 0) + (desktop != DesktopCommand.None ? 1 : 0) > 1 ||
@@ -138,6 +150,7 @@ public sealed record DiagnosticArguments(string[] ApplicationArguments, string S
             ? Path.Combine(new SettingsStorage().DirectoryFor(mode), "library.json")
             : LibraryStore.DefaultPath;
         return new(application, settings, level, directory, singleInstance)
-        { Help = help, Version = version, NoGui = noGui, ListPath = list, LaunchId = launch, Designer = designer };
+        { Help = help, Version = version, NoGui = noGui, ListPath = list, LaunchId = launch, Designer = designer,
+            Desktop = desktop, Autostart = autostart, Minimized = minimized };
     }
 }

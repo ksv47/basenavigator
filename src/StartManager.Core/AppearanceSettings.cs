@@ -46,6 +46,28 @@ public sealed record AppearanceSettings
     /// <summary>«Сортировать по наименованию» (SortByAlfa of the original's style panel and config.sme, true by default):
     /// off keeps the bases of a group in their manual order (OrderInTree of the .v8i record, ListOrder).</summary>
     public bool SortByName { get; init; } = true;
+    // «Цветовое оформление списка» (smFormOptions, «Выделение цветом в списке информационных баз»): the font colour of
+    // the names, not of the whole row; empty means no colour of its own. The master switch gates the favourite and
+    // version colours only — the mark of a missing base is a warning and stays configurable on its own.
+    public bool ListColorsEnabled { get; init; }
+    public bool FavoriteColorEnabled { get; init; }
+    public string FavoriteColor { get; init; } = "";
+    public bool Color85Enabled { get; init; }
+    public string Color85 { get; init; } = "";
+    public bool Color84Enabled { get; init; }
+    public string Color84 { get; init; } = "";
+    public bool Color83Enabled { get; init; }
+    public string Color83 { get; init; } = "";
+    public bool Color82Enabled { get; init; }
+    public string Color82 { get; init; } = "";
+    public bool Color81Enabled { get; init; }
+    public string Color81 { get; init; } = "";
+    /// <summary>«Формат отсутствующих ИБ» (FontColorNotExists, NotExistsFontBold/Italic/Strike): empty is the theme's error
+    /// colour; italic on by default keeps the mark of the builds before this setting.</summary>
+    public string MissingBaseColor { get; init; } = "";
+    public bool MissingBaseBold { get; init; }
+    public bool MissingBaseItalic { get; init; } = true;
+    public bool MissingBaseStrike { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
     [JsonIgnore] public JsonElement? UnrecognizedSource { get; init; }
     [JsonIgnore] public string? LoadWarning { get; init; }
@@ -53,9 +75,16 @@ public sealed record AppearanceSettings
     {
         if (!Enum.IsDefined(Theme) || List is null || Interface is null || Headers is null || Dialogs is null ||
             !double.IsFinite(MinimumRowHeight) || MinimumRowHeight < 20 || MinimumRowHeight > 64 ||
-            !double.IsFinite(SelectionIntensity) || SelectionIntensity < 0 || SelectionIntensity > 255 || SelectionIntensity != Math.Floor(SelectionIntensity))
+            !double.IsFinite(SelectionIntensity) || SelectionIntensity < 0 || SelectionIntensity > 255 || SelectionIntensity != Math.Floor(SelectionIntensity) ||
+            !ValidColors())
             throw new InvalidDataException("Повреждены настройки оформления.");
         foreach (var font in new[] { List, Interface, Headers, Dialogs }) font.Validate();
+    }
+    private bool ValidColors()
+    {
+        foreach (var color in new[] { FavoriteColor, Color85, Color84, Color83, Color82, Color81, MissingBaseColor })
+            if (color is null || (color.Length > 0 && !ListColors.IsColor(color))) return false;
+        return true;
     }
     /// <summary>The colour of the selected row, #RRGGBB: the field mixed with the full selection colour by the intensity.
     /// 128 gives #FFF09B (light) and #665726 (dark), the colours used before the setting existed.</summary>
@@ -97,6 +126,10 @@ public sealed record AppearanceSettings
     {
         Theme = AppearanceTheme.System, MinimumRowHeight = DefaultRowHeight, UnrecognizedSource = null, LoadWarning = null,
         SelectionIntensity = DefaultSelectionIntensity, ListTooltips = true, GroupsOnTop = true, SortByName = true,
+        ListColorsEnabled = false, FavoriteColorEnabled = false, FavoriteColor = "",
+        Color85Enabled = false, Color85 = "", Color84Enabled = false, Color84 = "", Color83Enabled = false, Color83 = "",
+        Color82Enabled = false, Color82 = "", Color81Enabled = false, Color81 = "",
+        MissingBaseColor = "", MissingBaseBold = false, MissingBaseItalic = true, MissingBaseStrike = false,
         List = List with { Family = "", Size = DefaultListSize }, Interface = Interface with { Family = "", Size = DefaultInterfaceSize },
         Headers = Headers with { Family = "", Size = DefaultHeaderSize }, Dialogs = Dialogs with { Family = "", Size = DefaultDialogSize }
     };

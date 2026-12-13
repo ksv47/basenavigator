@@ -25,6 +25,16 @@ internal sealed class AppearanceEditor : UserControl
     private readonly CheckBox groupsOnTop = new() { Content = new TextBlock { Text = "Отображать группы сверху", TextWrapping = TextWrapping.Wrap } };
     // The original's «Сортировка списка» → «Сортировать по наименованию» (chkSortByAlfa); off keeps the manual order.
     private readonly CheckBox sortByName = new() { Content = new TextBlock { Text = "Сортировать по наименованию", TextWrapping = TextWrapping.Wrap } };
+    // «Выделение цветом в списке информационных баз» (smFormOptions, page Tab4): the master switch, the colours of
+    // «Избранное» and of the platform families, and the format of missing bases. Rows are keyed by «favorite», «8.5»…
+    // «8.1» and «missing».
+    private readonly CheckBox useListColors = new() { Content = new TextBlock { Text = "Использовать цветовое оформление списка", TextWrapping = TextWrapping.Wrap } };
+    private readonly Dictionary<string, ColorField> colorFields = [];
+    private readonly Dictionary<string, string> colors = [];
+    private readonly CheckBox missingBold = new() { Content = new TextBlock { Text = "полужирный", TextWrapping = TextWrapping.Wrap } };
+    private readonly CheckBox missingItalic = new() { Content = new TextBlock { Text = "курсив", TextWrapping = TextWrapping.Wrap } };
+    private readonly CheckBox missingStrike = new() { Content = new TextBlock { Text = "зачёркнутый", TextWrapping = TextWrapping.Wrap } };
+    private sealed record ColorField(CheckBox? Use, TextBlock Sample, Border Swatch, Button Button);
     private readonly Border preview = new() { Padding = new Thickness(8), BorderThickness = new Thickness(1) };
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap };
     private bool updating;
@@ -77,12 +87,32 @@ internal sealed class AppearanceEditor : UserControl
         AutomationProperties.SetName(sortByName, "Сортировать по наименованию");
         AutomationProperties.SetName(theme, "Тема оформления");
         AutomationProperties.SetName(rowHeight, "Минимальная высота строки");
+        // «Выделение цветом в списке информационных баз»: the master switch first, as in the original's page.
+        AutomationProperties.SetName(useListColors, "Использовать цветовое оформление списка");
+        useListColors.IsCheckedChanged += (_, _) => { UpdateColors(); RefreshPreview(); };
+        var colorsGroup = DialogLayout.Rows();
+        colorsGroup.Children.Add(useListColors);
+        colorsGroup.Children.Add(ColorRow("favorite", "для элементов раздела \"Избранное\"", enableable: true));
+        foreach (var family in ListColors.Branches)
+            colorsGroup.Children.Add(ColorRow(family, $"для элементов \"1С:Предприятие {family}\"", enableable: true));
+        var missingGroup = DialogLayout.Rows();
+        missingGroup.Children.Add(ColorRow("missing", "Цвет отсутствующих:", enableable: false));
+        var formats = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 16, LineSpacing = 6 };
+        foreach (var (box, name) in new[] { (missingBold, "Полужирный"), (missingItalic, "Курсив"), (missingStrike, "Зачёркнутый") })
+        {
+            box.IsCheckedChanged += (_, _) => { UpdateColorSamples(); RefreshPreview(); };
+            AutomationProperties.SetName(box, name); ToolTip.SetTip(box, "Начертание отсутствующих информационных баз");
+            formats.Children.Add(box);
+        }
+        missingGroup.Children.Add(DialogLayout.Field("Формат отсутствующих ИБ:", formats));
+        missingGroup.Children.Add(DialogLayout.Note("Начертание сочетается; «Стандартный» цвет — цвет ошибки темы.", size));
         var end = DialogLayout.Rows();
         end.Children.Add(preview);
         // Only a warning of the saved profile or an error of a field: the page says nothing by default.
         message.Foreground = UiColors.Error;
         end.Children.Add(message);
-        var panel = DialogLayout.Groups(DialogLayout.Group("Стиль", style, size), DialogLayout.Group("Шрифты интерфейса и диалогов", extra, size),
+        var panel = DialogLayout.Groups(DialogLayout.Group("Стиль", style, size), DialogLayout.Group("Цветовое оформление списка", colorsGroup, size),
+            DialogLayout.Group("Формат отсутствующих ИБ", missingGroup, size), DialogLayout.Group("Шрифты интерфейса и диалогов", extra, size),
             DialogLayout.Group("Выделение активной строки", selection, size), DialogLayout.Group("Настройка дерева списка", tree, size),
             DialogLayout.Group("Сортировка списка", sorting, size), end);
         DialogLayout.AlignCaptions(panel);
@@ -117,6 +147,70 @@ internal sealed class AppearanceEditor : UserControl
         size.PropertyChanged += (_, e) => { if (e.Property == NumericUpDown.TextProperty) RefreshPreview(); };
         return panel;
     }
+    /// <summary>One colour of the list: the switch of the original's row (except for the missing bases, whose mark is always
+    /// on), a «Шрифт» sample in the chosen colour and the button that opens <see cref="ColorWindow"/>.</summary>
+    private Control ColorRow(string key, string caption, bool enableable)
+    {
+        CheckBox? use = null;
+        Control label;
+        if (enableable)
+        {
+            use = new CheckBox { Content = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap } };
+            AutomationProperties.SetName(use, caption);
+            use.IsCheckedChanged += (_, _) => { UpdateColors(); RefreshPreview(); };
+            label = use;
+        }
+        else label = DialogLayout.Label(caption);
+        var sample = new TextBlock { Text = "Шрифт", VerticalAlignment = VerticalAlignment.Center, FontSize = FontSize + 2 };
+        AutomationProperties.SetName(sample, "Образец: " + caption);
+        var swatch = new Border { Width = 22, Height = 14, BorderThickness = new Thickness(1), BorderBrush = UiColors.Line,
+            CornerRadius = new CornerRadius(1), VerticalAlignment = VerticalAlignment.Center };
+        var button = new Button { Content = swatch, Padding = new Thickness(2), MinHeight = 0, Height = 24, Width = 34,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = UiColors.Line };
+        AutomationProperties.SetName(button, "Цвет: " + caption); ToolTip.SetTip(button, "Выбрать цвет шрифта");
+        button.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            var chosen = await ColorWindow.Choose(owner, "Цвет шрифта", colors.GetValueOrDefault(key, ""),
+                key == "missing" ? UiColors.Error.Color : UiColors.BaseText.Color, allowDefault: true, original);
+            if (chosen is null) return;
+            colors[key] = chosen; UpdateColorSamples(); RefreshPreview();
+        };
+        var row = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10 };
+        row.Children.Add(label); Grid.SetColumn(sample, 1); row.Children.Add(sample); Grid.SetColumn(button, 2); row.Children.Add(button);
+        colorFields[key] = new ColorField(use, sample, swatch, button);
+        return row;
+    }
+    /// <summary>The rows of the colours are effective only under the master switch, as in the original; the missing bases
+    /// keep their own row.</summary>
+    private void UpdateColors()
+    {
+        var on = useListColors.IsChecked == true;
+        foreach (var field in colorFields.Values)
+            if (field.Use is not null) field.Use.IsEnabled = field.Button.IsEnabled = on;
+    }
+    private void UpdateColorSamples()
+    {
+        foreach (var (key, field) in colorFields)
+        {
+            var color = colors.GetValueOrDefault(key, "");
+            var set = ListColors.IsColor(color);
+            var raw = set ? new SolidColorBrush(Color.Parse(color!)) : key == "missing" ? UiColors.Error : UiColors.BaseText;
+            var shown = set ? ListColors.Readable(color, DarkTheme) : null;
+            field.Sample.Foreground = shown is null ? raw : new SolidColorBrush(Color.Parse(shown));
+            // A colour that is not set shows no fill: the sample tells what the name looks like now.
+            field.Swatch.Background = set ? raw : Avalonia.Media.Brushes.Transparent;
+            ToolTip.SetTip(field.Swatch, set ? color! : "Стандартный цвет");
+            var missing = key == "missing";
+            field.Sample.FontWeight = missing && missingBold.IsChecked == true ? FontWeight.Bold : FontWeight.Normal;
+            field.Sample.FontStyle = missing && missingItalic.IsChecked == true ? FontStyle.Italic : FontStyle.Normal;
+            field.Sample.TextDecorations = missing && missingStrike.IsChecked == true ? TextDecorations.Strikethrough : null;
+        }
+    }
+    /// <summary>The theme the page shows: the chosen one, the system one resolved by the platform.</summary>
+    private bool DarkTheme => theme.SelectedIndex == (int)AppearanceTheme.Dark ||
+        theme.SelectedIndex == (int)AppearanceTheme.System &&
+        Application.Current?.PlatformSettings?.GetColorValues().ThemeVariant == Avalonia.Platform.PlatformThemeVariant.Dark;
     private void Load(AppearanceSettings settings)
     {
         updating = true;
@@ -137,17 +231,40 @@ internal sealed class AppearanceEditor : UserControl
                 editor.Family.SelectedItem = choice; editor.Size.Value = (decimal)preference.Size;
                 editor.Size.Text = editor.Size.Value.Value.ToString("G", editor.Size.NumberFormat);
             }
+            useListColors.IsChecked = settings.ListColorsEnabled;
+            colors["favorite"] = settings.FavoriteColor; colorFields["favorite"].Use!.IsChecked = settings.FavoriteColorEnabled;
+            foreach (var (family, enabled, color) in new[]
+                     {
+                         ("8.5", settings.Color85Enabled, settings.Color85), ("8.4", settings.Color84Enabled, settings.Color84),
+                         ("8.3", settings.Color83Enabled, settings.Color83), ("8.2", settings.Color82Enabled, settings.Color82),
+                         ("8.1", settings.Color81Enabled, settings.Color81)
+                     })
+            {
+                colorFields[family].Use!.IsChecked = enabled; colors[family] = color;
+            }
+            colors["missing"] = settings.MissingBaseColor;
+            missingBold.IsChecked = settings.MissingBaseBold; missingItalic.IsChecked = settings.MissingBaseItalic;
+            missingStrike.IsChecked = settings.MissingBaseStrike;
         }
         finally { updating = false; }
+        UpdateColors(); UpdateColorSamples();
         RefreshPreview();
     }
     public AppearanceSettings ReadSettings()
     {
         var next = Read();
         bool Same(FontPreference a, FontPreference b) => a.Family == b.Family && a.Size == b.Size;
+        bool SameColors(AppearanceSettings a, AppearanceSettings b) =>
+            a.ListColorsEnabled == b.ListColorsEnabled &&
+            a.FavoriteColorEnabled == b.FavoriteColorEnabled && a.FavoriteColor == b.FavoriteColor &&
+            a.Color85Enabled == b.Color85Enabled && a.Color85 == b.Color85 && a.Color84Enabled == b.Color84Enabled && a.Color84 == b.Color84 &&
+            a.Color83Enabled == b.Color83Enabled && a.Color83 == b.Color83 && a.Color82Enabled == b.Color82Enabled && a.Color82 == b.Color82 &&
+            a.Color81Enabled == b.Color81Enabled && a.Color81 == b.Color81 &&
+            a.MissingBaseColor == b.MissingBaseColor && a.MissingBaseBold == b.MissingBaseBold &&
+            a.MissingBaseItalic == b.MissingBaseItalic && a.MissingBaseStrike == b.MissingBaseStrike;
         return !resetRequested && next.Theme == original.Theme && next.MinimumRowHeight == original.MinimumRowHeight &&
             next.SelectionIntensity == original.SelectionIntensity && next.ListTooltips == original.ListTooltips && next.GroupsOnTop == original.GroupsOnTop &&
-            next.SortByName == original.SortByName &&
+            next.SortByName == original.SortByName && SameColors(next, original) &&
             Same(next.List, original.List) && Same(next.Interface, original.Interface) &&
             Same(next.Headers, original.Headers) && Same(next.Dialogs, original.Dialogs) ? original : next;
     }
@@ -167,6 +284,16 @@ internal sealed class AppearanceEditor : UserControl
             Theme = (AppearanceTheme)theme.SelectedIndex, MinimumRowHeight = ReadNumber(rowHeight),
             SelectionIntensity = Math.Round(Math.Clamp(intensity.Value, 0, 255)), ListTooltips = tooltips.IsChecked == true, GroupsOnTop = groupsOnTop.IsChecked == true,
             SortByName = sortByName.IsChecked == true,
+            ListColorsEnabled = useListColors.IsChecked == true,
+            FavoriteColorEnabled = colorFields["favorite"].Use!.IsChecked == true, FavoriteColor = colors.GetValueOrDefault("favorite", ""),
+            Color85Enabled = colorFields["8.5"].Use!.IsChecked == true, Color85 = colors.GetValueOrDefault("8.5", ""),
+            Color84Enabled = colorFields["8.4"].Use!.IsChecked == true, Color84 = colors.GetValueOrDefault("8.4", ""),
+            Color83Enabled = colorFields["8.3"].Use!.IsChecked == true, Color83 = colors.GetValueOrDefault("8.3", ""),
+            Color82Enabled = colorFields["8.2"].Use!.IsChecked == true, Color82 = colors.GetValueOrDefault("8.2", ""),
+            Color81Enabled = colorFields["8.1"].Use!.IsChecked == true, Color81 = colors.GetValueOrDefault("8.1", ""),
+            MissingBaseColor = colors.GetValueOrDefault("missing", ""),
+            MissingBaseBold = missingBold.IsChecked == true, MissingBaseItalic = missingItalic.IsChecked == true,
+            MissingBaseStrike = missingStrike.IsChecked == true,
             List = Font("list", original.List), Interface = Font("ui", original.Interface),
             Headers = Font("headers", original.Headers), Dialogs = Font("dialogs", original.Dialogs)
         };
@@ -187,6 +314,7 @@ internal sealed class AppearanceEditor : UserControl
         try
         {
             var settings = Read(); var type = UiTypography.From(settings);
+            UpdateColorSamples();
             var dark = settings.Theme == AppearanceTheme.Dark || settings.Theme == AppearanceTheme.System &&
                 Application.Current?.PlatformSettings?.GetColorValues().ThemeVariant == Avalonia.Platform.PlatformThemeVariant.Dark;
             preview.Background = Brush.Parse(dark ? "#282E36" : "#F0EFEB");
@@ -204,7 +332,7 @@ internal sealed class AppearanceEditor : UserControl
             var table = new StackPanel();
             var previewColumns = "*," + Math.Ceiling(Math.Max(UiTypography.Measure("Платформа", type.HeaderFamily, type.ColumnHeaderSize).Width,
                 UiTypography.Measure("8.3.27", type.ListFamily, type.ListSize).Width) + 20).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            Grid Row(string name, string version, bool header, bool selected)
+            Grid Row(string name, string version, bool header, bool selected, IBrush? nameBrush = null, bool missing = false)
             {
                 var row = new Grid { ColumnDefinitions = new(previewColumns), MinHeight = header ? type.HeaderHeight : type.RowHeight,
                     Background = selected ? new SolidColorBrush(UiColors.SelectionColor(dark, settings.SelectionIntensity)) : Brush.Parse(dark ? "#20262D" : "#FFFFFF") };
@@ -214,6 +342,13 @@ internal sealed class AppearanceEditor : UserControl
                         FontFamily = header ? type.HeaderFamily : type.ListFamily, FontSize = header ? type.ColumnHeaderSize : type.ListSize,
                         Foreground = Brush.Parse(selected ? AppearanceSettings.SelectedTextColor(dark, settings.SelectionIntensity) : dark ? "#E7EDF3" : "#252B31"),
                         TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                    if (i == 0 && !selected && nameBrush is not null) cell.Foreground = nameBrush;
+                    if (i == 0 && missing)
+                    {
+                        if (settings.MissingBaseBold) cell.FontWeight = FontWeight.Bold;
+                        if (settings.MissingBaseItalic) cell.FontStyle = FontStyle.Italic;
+                        if (settings.MissingBaseStrike) cell.TextDecorations = TextDecorations.Strikethrough;
+                    }
                     if (settings.ListTooltips) ToolTip.SetTip(cell, cell.Text);
                     Grid.SetColumn(cell, i); row.Children.Add(cell);
                 }
@@ -222,7 +357,14 @@ internal sealed class AppearanceEditor : UserControl
             table.Children.Add(Row("Наименование", "Платформа", true, false));
             table.Children.Add(Row("Бухгалтерия предприятия", "8.3.27", false, true));
             table.Children.Add(Row("Зарплата и управление персоналом", "8.3.27", false, false));
-            table.Children.Add(Row("Документооборот — учебная база", "8.3.26", false, false)); sample.Children.Add(table);
+            if (ListColors.Favorite(settings) is { } favorite)
+                table.Children.Add(Row("Избранная база", "8.3.27", false, false, Brush.Parse(ListColors.Readable(favorite, dark)!)));
+            var color85 = ListColors.IsEnabled(settings, "8.5") ? ListColors.ColorOf(settings, "8.5") : null;
+            if (color85 is not null) table.Children.Add(Row("Учёт 8.5", "8.5.1", false, false, Brush.Parse(ListColors.Readable(color85, dark)!)));
+            table.Children.Add(Row("Пропавшая база", "—", false, false,
+                ListColors.MissingColor(settings) is { } missingColor
+                    ? Brush.Parse(ListColors.Readable(missingColor, dark)!) : UiColors.Error, missing: true));
+            sample.Children.Add(table);
             sample.Children.Add(new TextBlock { Text = "Пример текста диалога", FontFamily = type.DialogFamily, FontSize = type.DialogSize, TextWrapping = TextWrapping.Wrap });
             foreach (var text in sample.Children.OfType<TextBlock>()) text.Foreground = Brush.Parse(dark ? "#E7EDF3" : "#252B31");
             preview.Child = sample; preview.BorderBrush = Brush.Parse(dark ? "#596675" : "#B7BFC7");

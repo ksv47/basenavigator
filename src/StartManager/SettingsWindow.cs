@@ -62,6 +62,10 @@ internal sealed class SettingsWindow : Window
     private CheckBox singleInstance = null!, starterButton = null!, useCommonLists = null!, skipReadOnlyCommonLists = null!;
     // «Прятать окно … в трэй»: the three checkboxes of the original's «Общие» page.
     private CheckBox hideOnClose = null!, hideOnMinimize = null!, hideOnEscape = null!;
+    private CheckBox autoStart = null!, autoStartMinimize = null!;
+    private ComboBox monitorChoice = null!;
+    private List<(string Label, MonitorChoice? Choice)> monitorOptions = [];
+    private readonly IAutostartRegistration? autostart;
     private LegacyImportPreview? preview;
     private string selectedSection;
     private bool loading;
@@ -86,10 +90,12 @@ internal sealed class SettingsWindow : Window
 
     public SettingsWindow(Library library, string settingsPath, string section,
         Func<string, string, AppearanceSettings, Task<(Library Library, V8iStore? Source)>> prepare,
-        Func<Library, V8iStore?, LegacyImportPreview?, Task<(Library Library, string? Warning)>> save, bool trayAvailable = true)
+        Func<Library, V8iStore?, LegacyImportPreview?, Task<(Library Library, string? Warning)>> save, bool trayAvailable = true,
+        IAutostartRegistration? autostart = null)
     {
         saved = library; this.settingsPath = settingsPath; this.prepare = prepare; this.save = save; selectedSection = section;
         this.trayAvailable = trayAvailable;
+        this.autostart = autostart;
         // As the original's caption; «БазоНавигатор» stands above the tree.
         Title = "Настройки программы";
         // About the original's 704×471 at the default dialog font; a larger font gets a larger window, so the style page keeps its
@@ -546,6 +552,48 @@ internal sealed class SettingsWindow : Window
             Array.IndexOf(AfterLaunchOrder, saved.AfterLaunch));
         ToolTip.SetTip(afterLaunch, "Окно сворачивается, прячется в трэй или закрывается после успешного создания процесса 1С и сохранения истории. При ошибке или несохранённых настройках окно остаётся открытым.");
         doubleClick = ActionChoice("Действие при двойном щелчке", ["1С:Предприятие", "Конфигуратор"], (int)saved.DoubleClick);
+        // The original's «Запускать StartManager вместе с Windows» with the nested «Свернуть после запуска». The
+        // registration is a state of this machine (the Run key, the XDG autostart file), so the checkbox reads the
+        // system, not the profile; only the nested preference is kept in the profile.
+        var startupState = AutostartStatus.Off();
+        if (autostart is not null)
+        {
+            try { startupState = autostart.Read(); }
+            catch (Exception ex)
+            {
+                startupState = AutostartStatus.Error("Не удалось прочитать настройку автозапуска: " + LegacyImport.ErrorMessage(ex));
+            }
+        }
+        var autoStartCaption = OperatingSystem.IsWindows()
+            ? "Запускать БазоНавигатор вместе с Windows"
+            : "Запускать БазоНавигатор при входе в систему";
+        autoStart = new CheckBox { Content = Label(autoStartCaption), IsChecked = startupState.Kind == AutostartKind.On };
+        AutomationProperties.SetName(autoStart, autoStartCaption);
+        ToolTip.SetTip(autoStart, "Программа запускается при входе пользователя в систему. Запись делает только сам БазоНавигатор и удаляет только её.");
+        autoStartMinimize = new CheckBox
+        {
+            Content = Label("Свернуть после запуска"),
+            IsChecked = saved.AutoStartMinimized,
+            IsEnabled = autoStart.IsChecked == true,
+            Margin = new Thickness(20, 0, 0, 0),
+        };
+        AutomationProperties.SetName(autoStartMinimize, "Свернуть после запуска");
+        ToolTip.SetTip(autoStartMinimize, "Окно при автозапуске остаётся свёрнутым; при включённом «Прятать окно … при сворачивании окна» оно уходит в трэй.");
+        autoStart.IsCheckedChanged += (_, _) => { autoStartMinimize.IsEnabled = autoStart.IsChecked == true; Invalidate(); };
+        autoStartMinimize.IsCheckedChanged += (_, _) => Invalidate();
+        if (startupState.Kind == AutostartKind.Unavailable || autostart is null)
+        {
+            autoStart.IsEnabled = false;
+            autoStartMinimize.IsEnabled = false;
+        }
+        general.Children.Add(autoStart);
+        general.Children.Add(autoStartMinimize);
+        if (autostart is null)
+            general.Children.Add(Note("Автозапуск на этой системе недоступен: запись не создаётся."));
+        else if (startupState.Kind is AutostartKind.Foreign or AutostartKind.Error or AutostartKind.Unavailable)
+            general.Children.Add(Note(startupState.Detail ?? "Автозапуск на этой системе недоступен."));
+        if (autostart is not null && PortableMode())
+            general.Children.Add(Note("Портативный режим: автозапуск запоминает текущий путь к программе; после переноса папки включите его заново."));
         general.Children.Add(singleInstance);
         // The original's «Кнопку "1С:Стартер"» (ShowStarterBtn).
         starterButton = new CheckBox { Content = Label("Кнопку «1С:Стартер»"), IsChecked = !saved.HideStarterButton };
@@ -570,10 +618,42 @@ internal sealed class SettingsWindow : Window
         var logNote = (AppLog.Overridden ? "На время этого запуска уровень задан командной строкой. " : "") +
             (AppLog.Failure is { } failure ? "В этом сеансе были потери записей или ошибки журнала: " + failure : "");
         if (logNote.Length > 0) diagnostics.Children.Add(Note(logNote.Trim()));
+        // The original's «Действия при запуске StartManager»: the monitor choice. «Автоопределение» keeps the platform's
+        // own placement; a saved screen that is not connected stays in the list as a disabled choice so «Применить» does
+        // not silently replace it with the automatic one.
+        var startup = Panel();
+        monitorOptions = [("Автоопределение", null)];
+        var screens = MonitorScreens.All(Screens);
+        for (var i = 0; i < screens.Count; i++) monitorOptions.Add((MonitorScreens.Label(screens[i], i), screens[i]));
+        var selectedMonitor = 0;
+        string? monitorNote = null;
+        if (saved.Monitor is { } savedMonitor)
+        {
+            var found = MonitorLayout.Match(screens, savedMonitor);
+            if (found >= 0) selectedMonitor = found + 1;
+            else
+            {
+                var label = "Монитор не подключён (" + savedMonitor.Width + "×" + savedMonitor.Height + ")";
+                monitorOptions.Add((label, savedMonitor));
+                selectedMonitor = monitorOptions.Count - 1;
+                monitorNote = "Сохранённый монитор не подключён: окно откроется на основном, пока вы не выберете другой.";
+            }
+        }
+        monitorChoice = new ComboBox { ItemsSource = monitorOptions.Select(x => x.Label).ToList(), SelectedIndex = selectedMonitor,
+            HorizontalAlignment = HorizontalAlignment.Stretch };
+        monitorChoice.ItemTemplate = DialogLayout.OneLine; DialogLayout.FitChoices(monitorChoice, dialogType);
+        AutomationProperties.SetName(monitorChoice, "Запускать на мониторе");
+        monitorChoice.SelectionChanged += (_, _) => Invalidate();
+        ToolTip.SetTip(monitorChoice, "Окно откроется по центру рабочей области выбранного монитора; при «Автоопределении» — как раньше.");
+        startup.Children.Add(DialogLayout.Field("Запускать на мониторе:", monitorChoice));
+        if (screens.Count == 0) startup.Children.Add(Note("Список мониторов недоступен: окно откроется на основном мониторе."));
+        if (monitorNote is not null) startup.Children.Add(Note(monitorNote));
         // Our addition without a counterpart in the original, below its groups; Linux only.
         pages["general"] = OperatingSystem.IsLinux()
-            ? Page(Group("Основные параметры", general), Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics), MenuEntrySection())
-            : Page(Group("Основные параметры", general), Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics));
+            ? Page(Group("Основные параметры", general), Group("Действия при запуске БазоНавигатора", startup),
+                Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics), MenuEntrySection())
+            : Page(Group("Основные параметры", general), Group("Действия при запуске БазоНавигатора", startup),
+                Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics));
         pages["update"] = UpdatePage();
         var platform = Panel(); platform.Children.Add(platformEditor);
         // The original's page «Исполняемые файлы»: «Пути поиска платформы», the column «Папка размещения платформы», add and remove.
@@ -735,6 +815,8 @@ internal sealed class SettingsWindow : Window
         return (draft.Library with { PlatformRule = rule, PlatformFolders = folders, AfterLaunch = after, DoubleClick = doubleAction,
             HideToTrayOnClose = hideOnClose.IsChecked == true, HideToTrayOnMinimize = hideOnMinimize.IsChecked == true,
             HideToTrayOnEscape = hideOnEscape.IsChecked == true,
+            AutoStartMinimized = autoStartMinimize is null ? saved.AutoStartMinimized : autoStartMinimize.IsChecked == true,
+            Monitor = SelectedMonitor(),
             UpdateMode = UpdateModes[Math.Max(0, updateMode.SelectedIndex)], UpdateRepository = repository, KeepVersions = keep,
             PreventMultipleInstances = singleInstance.IsChecked == true, HideStarterButton = starterButton.IsChecked != true,
             MainVersion = mainVersion.SelectedIndex > 0 ? PlatformBranches.Shown[mainVersion.SelectedIndex - 1] : "",
@@ -743,6 +825,46 @@ internal sealed class SettingsWindow : Window
             Diagnostics = logLevel.SelectedIndex == (int)DiagnosticPreferences.Read(saved.Diagnostics) ? saved.Diagnostics
                 : DiagnosticPreferences.WithLevel(saved.Diagnostics, (DiagnosticLevel)logLevel.SelectedIndex) }, draft.Source);
     }
+    /// <summary>The checkbox of autostart is a system state, not a profile field: this brings the Run key or the XDG file
+    /// to the chosen state after the profile was saved. A foreign or unreadable entry is reported, never overwritten or
+    /// deleted; the page is rebuilt afterwards and shows the state that really remains.</summary>
+    private string? ApplyAutostart()
+    {
+        if (autostart is null || autoStart is null) return null;
+        try
+        {
+            if (autoStart.IsChecked == true)
+            {
+                if (Environment.ProcessPath is not { } executable)
+                    return "Автозапуск не изменён: не удалось определить путь к программе.";
+                var enabled = autostart.Enable(executable, settingsPath, autoStartMinimize?.IsChecked == true);
+                return enabled.Kind == AutostartKind.On ? null : enabled.Detail ?? "Автозапуск не включён.";
+            }
+            if (autostart.Read().Kind != AutostartKind.On) return null;
+            var disabled = autostart.Disable();
+            return disabled.Kind == AutostartKind.Off ? null : disabled.Detail ?? "Автозапуск не выключен.";
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("autostart.apply.failed", ex);
+            return "Автозапуск не изменён: " + LegacyImport.ErrorMessage(ex);
+        }
+    }
+
+    /// <summary>The monitor of the chosen line; null is «Автоопределение». A disconnected saved screen keeps its own line.</summary>
+    private MonitorChoice? SelectedMonitor() =>
+        monitorChoice.SelectedIndex > 0 && monitorChoice.SelectedIndex < monitorOptions.Count
+            ? monitorOptions[monitorChoice.SelectedIndex].Choice
+            : null;
+
+    /// <summary>The settings file lives next to the program: the autostart command keeps the current path, and the page
+    /// says that moving the folder needs the choice to be made again. A broken marker is not the page's failure.</summary>
+    private static bool PortableMode()
+    {
+        try { return new SettingsStorage().ReadPortable(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private void Invalidate()
     {
         if (loading) return;
@@ -765,6 +887,7 @@ internal sealed class SettingsWindow : Window
             importClients.IsChecked, importFavorites.IsChecked, importAppearance.IsChecked, importAuthentication.IsChecked, importProperties.IsChecked, style, platform,
             afterLaunch.SelectedIndex, doubleClick.SelectedIndex, logLevel.SelectedIndex, singleInstance.IsChecked,
             hideOnClose.IsChecked, hideOnMinimize.IsChecked, hideOnEscape.IsChecked,
+            autoStart?.IsChecked, autoStartMinimize?.IsChecked, monitorChoice.SelectedIndex,
             updateMode.SelectedIndex, otherRepository.IsChecked, updateRepository.Text, keepVersions.Value, platformFolders,
             useCommonLists.IsChecked, skipReadOnlyCommonLists.IsChecked, starterButton.IsChecked, mainVersion.SelectedIndex, basesFolder.Text,
             BranchesToken(), backupFolder.Text, importBackup.IsChecked });
@@ -786,13 +909,16 @@ internal sealed class SettingsWindow : Window
             if (closed) return;
             var imported = preview is not null;
             saved = result.Library;
+            // The profile is saved first; a refusal of the system entry is reported without losing the other settings.
+            var autostartWarning = ApplyAutostart();
             PlatformCatalog.UseFolders(saved);
             AppLog.Configure(saved); AppLog.Info("settings.saved");
             ApplyFont(UiTypography.From(saved.Appearance));
             BuildPages(); UiTypography.FitToScreen(this);
-            message.Text = result.Warning ?? (imported ? "Импорт завершён. Настройки сохранены; открыт локальный список." : "Настройки сохранены.");
-            message.Foreground = result.Warning is null ? UiColors.Text : UiColors.Error;
-            if (close && result.Warning is null) Close();
+            message.Text = autostartWarning ?? result.Warning ??
+                (imported ? "Импорт завершён. Настройки сохранены; открыт локальный список." : "Настройки сохранены.");
+            message.Foreground = autostartWarning is not null || result.Warning is not null ? UiColors.Error : UiColors.Text;
+            if (close && result.Warning is null && autostartWarning is null) Close();
         }
         catch (Exception ex) { if (!closed) Error(ex); }
         finally { saving = false; busy = false; if (!closed) body.IsEnabled = commands.IsEnabled = true; }

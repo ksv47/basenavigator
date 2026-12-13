@@ -22,11 +22,12 @@ public sealed partial class MainWindow
     private void PublishPendingUpdate()
     {
         if (closed) { pendingUpdateTimer?.Stop(); return; }
-        // A modal dialog of this window cannot open over a hidden owner: Avalonia refuses it, and the exception out of the async void
-        // ended the program with an unsaved list (audit GLM-01 of 11.12). A hidden window therefore counts as «another window is open»
-        // for the offer, and the return of the window publishes it again (ShowFromTray).
+        // A modal dialog of this window cannot open over a hidden or minimized owner: Avalonia refuses a hidden one, and a
+        // dialog over a minimized window is an unexpected window at login (audit GLM-01 of 11.12, AUD-01 of 13.12). Such a
+        // window therefore counts as «another window is open» for the offer, and the return of the window publishes it again
+        // (ShowFromTray or the restore from the task bar).
         var (publish, show) = pendingUpdate.Take(reading || writing || updateOfferOpen,
-            OwnedWindows.Any(x => x != shortHelp) || !IsVisible);
+            OwnedWindows.Any(x => x != shortHelp) || !IsVisible || WindowState == WindowState.Minimized);
         if (publish) status.Text = loadFailed ? updateNotice + " · " + status.Text : SourceDescription();
         if (show) ShowUpdateOffer(automatic: true);
         if (!pendingUpdate.Waiting) { pendingUpdateTimer?.Stop(); return; }
@@ -83,9 +84,10 @@ public sealed partial class MainWindow
     private async void ShowUpdateOffer(bool automatic)
     {
         if (offeredRelease is not { } release || closed || updateDownloading || updateOfferOpen) return;
-        // Nobody can click the notice of a hidden window, and the automatic call is held in PublishPendingUpdate: this is the last
-        // guard before the dialog, so a release that is not shown now stays pending instead of ending the program (GLM-01).
-        if (!IsVisible) { pendingUpdate.HoldOffer(); AppLog.Info("update.offer.hidden"); return; }
+        // Nobody can click the notice of a hidden or minimized window, and the automatic call is held in PublishPendingUpdate:
+        // this is the last guard before the dialog, so a release that is not shown now stays pending instead of ending the
+        // program (GLM-01) or coming up over a minimized autostart window (AUD-01 of 13.12).
+        if (!IsVisible || WindowState == WindowState.Minimized) { pendingUpdate.HoldOffer(); AppLog.Info("update.offer.hidden"); return; }
         // Opened from the notice: it does not come up by itself afterwards (PendingUpdateNotice decides the automatic one).
         if (!automatic) pendingUpdate.Settled();
         if (Updater.ChangedInThisProcess)

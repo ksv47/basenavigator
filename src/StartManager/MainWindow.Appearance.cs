@@ -1,9 +1,21 @@
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Styling;
 using StartManager.Core;
 
 namespace StartManager;
 
 public sealed partial class MainWindow
 {
+    /// <summary>«Theme = System» follows the platform: a flip of the system theme makes the same stored list colours
+    /// readable on the other field again. The styles keep their brushes, so only the colour of each brush changes.</summary>
+    private void RefreshListColorBrushes()
+    {
+        var dark = Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+        foreach (var (brush, color) in listColorBrushes)
+            if (ListColors.Readable(color, dark) is { } readable) brush.Color = Color.Parse(readable);
+    }
+
     private async void OpenPreferences(string section)
     {
         if (reading || closed) return;
@@ -53,7 +65,7 @@ public sealed partial class MainWindow
                 NoteTrayUnavailable();
                 status.Text = warning ?? (import is null ? "Настройки сохранены. " + SourceDescription() : "Импорт завершён. Открыт локальный список.");
                 return (library, warning);
-            }, trayAvailable: TrayAvailable);
+            }, trayAvailable: TrayAvailable, autostart: Autostart.ForCurrentUser());
         dialog.HelpRequested = () => ShowShortHelpForSettings(dialog);
         await dialog.ShowDialog(this);
     }

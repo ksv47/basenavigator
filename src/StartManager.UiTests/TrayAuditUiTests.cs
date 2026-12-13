@@ -127,6 +127,33 @@ public sealed class TrayAuditUiTests
         finally { if (!Headless.Field<bool>(window, "closed")) Finish(window); }
     }
 
+    // A minimized autostart window is not a place for an automatic modal either: the offer waits and comes up after the user
+    // restores the window (AUD-01 of 13.12).
+    [AvaloniaFact]
+    public void TheAutomaticOfferWaitsForAMinimizedWindowAndComesUpAfterItIsRestored()
+    {
+        using var temp = new TempProfile();
+        var window = new MainWindow(temp.SettingsPath, startMinimized: true);
+        window.AssumeTrayIcon();
+        window.Show();
+        Headless.Pump(() => Headless.Field<Library>(window, "library").ListPath == temp.ListPath);
+        try
+        {
+            Assert.Equal(WindowState.Minimized, window.WindowState);
+            window.OfferUpdateForTest(new ReleaseInfo(new Version(9, 9, 9, 9), "v9.9.9.9", "Изменения выпуска 9.9.9.9."));
+            Assert.Empty(window.OwnedWindows);
+            Assert.True(window.UpdateOfferWaiting);
+            window.WindowState = WindowState.Normal;
+            Headless.Pump(() => window.OwnedWindows.Count > 0);
+            var dialog = window.OwnedWindows[0];
+            Assert.Equal(UpdateOffer.Title, dialog.Title);
+            ButtonNamed(dialog, "Напомнить позже").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Headless.Pump(() => window.OwnedWindows.Count == 0);
+            Assert.False(window.UpdateOfferWaiting);
+        }
+        finally { if (!Headless.Field<bool>(window, "closed")) Finish(window); }
+    }
+
     // Minimizing to the icon must not lose a maximized window, and the icon must not turn a visible maximized one into a normal one
     // (GLM-07).
     [AvaloniaFact]
