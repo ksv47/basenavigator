@@ -16,15 +16,15 @@ namespace StartManager;
 internal static class PlatformVersionWindow
 {
     /// <param name="family">The branch (8.2) whose rule is chosen: only its versions are shown; null: every family.</param>
-    /// <param name="detail">The second line of the heading: the base or group of «Назначить версию», the rule of the base
-    /// properties; null or empty: no line.</param>
     public static async Task<PlatformVersionChoice?> Show(Window owner, UiTypography typography, string version, PlatformArchitecture architecture,
-        IEnumerable<string> executables, string? family = null, string? detail = null)
+        IEnumerable<string> executables, string? family = null)
     {
         var windows = OperatingSystem.IsWindows();
         // As the original's FormSetVersion (BorderIcons = [biMaximize] in the .dfm, but the live window has neither minimize nor
-        // maximize box): the frame is sizeable and the system menu stays.
-        var dialog = new Window { Title = "Выбор версии платформы", Width = 340, Height = 470, MinWidth = 300, MinHeight = 320,
+        // maximize box): the frame is sizeable and the system menu stays. The original's visible window with the caption
+        // is 300 x 407 (from the user's screenshot); Avalonia's width/height set the client area, and the visible frame
+        // adds 2 px in width and 32 px in height at 100 % scaling, hence 298 x 375 here.
+        var dialog = new Window { Title = "Выбор версии платформы", Width = 298, Height = 375, MinWidth = 284, MinHeight = 320,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, CanMinimize = false, CanMaximize = false };
         var filter = PlatformBitFilter.All;
         var descending = true;
@@ -145,15 +145,17 @@ internal static class PlatformVersionWindow
         var apply = SettingsWindow.Command("Применить", Apply); apply.IsDefault = true; apply.FontWeight = FontWeight.Bold;
         var cancel = SettingsWindow.Command("Отмена", () => dialog.Close(null)); cancel.IsCancel = true;
         DockPanel.SetDock(cancel, Dock.Right); buttons.Children.Add(cancel); buttons.Children.Add(apply);
-        // The heading of the dialogs (steps 3v, 4); the original shows neither a heading nor a column header of the tree.
-        var heading = BackupDialogs.Heading("Выбор версии платформы", detail ?? "", typography.DialogSize);
-        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: false));
+        // As the original: only the window caption, with no repeated heading above the filters.
+        dialog.Content = DialogLayout.Frame(body, buttons, scrollBody: false);
         typography.ApplyDialog(dialog);
+        // ApplyDialog scales the size by the dialog font. This original-sized window scales its whole 300 x 407 visible
+        // frame instead; that frame keeps its 2 x 32 px and only the client part follows the font.
+        var scale = UiTypography.DialogScale(typography.DialogSize);
+        dialog.Width = Math.Round(300 * scale) - 2;
+        dialog.Height = Math.Round(407 * scale) - 32;
         // The minimum follows the dialog font too (as the other dialogs); ApplyDialog scales the size, not the limits.
-        dialog.MinWidth *= UiTypography.DialogScale(typography.DialogSize);
-        dialog.MinHeight *= UiTypography.DialogScale(typography.DialogSize);
-        // The heading's second line (the base, group or rule) stays one line with the path ellipsis.
-        BackupDialogs.KeepSingleLines(dialog);
+        dialog.MinWidth *= scale;
+        dialog.MinHeight *= scale;
         info.TextWrapping = TextWrapping.NoWrap;
         dialog.Opened += async (_, _) =>
         {

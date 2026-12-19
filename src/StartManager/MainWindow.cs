@@ -478,11 +478,23 @@ public sealed partial class MainWindow : Window
                 var total = Cell(FormatSize(orphans.Sum(x => x.Size)), 3); total.FontWeight = FontWeight.Bold; total.Classes.Add("section-label");
                 total.IsVisible = columns.Visible(ListColumn.Size); row.Children.Add(total); return row;
             }
-            if (entry is null) { Grid.SetColumnSpan(nameGrid, 5); return row; }
+            if (entry is null)
+            {
+                if (item.Section == LibrarySection.None)
+                {
+                    // Issue #6: the original's version column of a group runs «Назначить версию» for the whole group.
+                    var groupVersion = VersionColumnCell(item);
+                    Grid.SetColumn(groupVersion, 1); groupVersion.IsVisible = columns.Visible(ListColumn.Platform);
+                    row.Children.Add(groupVersion);
+                }
+                Grid.SetColumnSpan(nameGrid, 5); return row;
+            }
             information.TryGetValue(entry.Id, out var data);
             var platform = Cell(data?.Platform ?? "…", 1);
             platform.TextAlignment = TextAlignment.Right;
-            var platformCell = new Grid { ColumnDefinitions = new("*,Auto") };
+            // Issue #6: the whole version cell is the target of the original's column double click, not only the text.
+            var platformCell = VersionColumnCell(item);
+            platformCell.ColumnDefinitions = new("*,Auto");
             Grid.SetColumn(platformCell, 1); Grid.SetColumn(platform, 0); platformCell.Children.Add(platform);
             var architecture = new TextBlock { Text = data is { ArchitectureLabel.Length: > 0 } ? "(" + data.ArchitectureLabel + ")" : "",
                 Width = Math.Ceiling(UiTypography.Measure("(ARM64)", typography.ListFamily, typography.ListSize).Width) + 8,

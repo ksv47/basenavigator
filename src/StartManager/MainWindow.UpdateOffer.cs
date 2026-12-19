@@ -104,8 +104,15 @@ public sealed partial class MainWindow
         // As the dialogs of steps 3a–3d: the white heading of the original's forms, then the message and the group of the notes.
         var heading = BackupDialogs.Heading(UpdateOffer.Heading, "", typography.DialogSize);
         var message = DialogLayout.Label(UpdateOffer.Message(release.Version, current));
+        // Issue #4: the release description scrolls in its own field, not the whole body of the offer — a long release no longer
+        // makes the window as tall as the notes. The field takes about 40 % of the working area, its own scrollbar appears when the
+        // notes are longer, and it is never shorter than six lines of the dialog font. The window-sized FitToScreen cap stays.
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        var workingHeight = screen is null ? 720 : screen.WorkingArea.Height / screen.Scaling;
+        var line = Math.Ceiling(UiTypography.Measure("Йру", typography.DialogFamily, typography.DialogSize).Height);
+        var notesMin = Math.Ceiling(line * 6 + 6);
         var notes = new TextBox { Text = UpdateOffer.Notes(release.Notes), IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
-            Background = UiColors.Field, MinHeight = Math.Round(typography.DialogSize * 12) };
+            Background = UiColors.Field, MinHeight = notesMin, MaxHeight = Math.Max(notesMin, Math.Round(workingHeight * .4)) };
         ScrollViewer.SetVerticalScrollBarVisibility(notes, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         AutomationProperties.SetName(notes, "Описание выпуска");
         var stage = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
@@ -138,8 +145,10 @@ public sealed partial class MainWindow
                 // the next start of the program starts the helper (the notice says so); a retry would only meet the restart rule.
                 result = new(await Task.Run(() =>
                 {
+                    // Issue #5: the user's own «Загрузить» asks the helper to start the new version once it has installed it; the
+                    // background download does not (the startup check of CheckUpdatesAsync keeps the previous behaviour).
                     try { return Program.CreateUpdater(repository, keep).StageAndLaunch(release, current, Updater.CurrentRuntime, Program.LightBuild,
-                        Program.RestartArguments, progress, cancel.Token); }
+                        Program.RestartArguments, progress, cancel.Token, restart: true); }
                     finally { finished = true; }
                 }), null);
             }
@@ -157,9 +166,9 @@ public sealed partial class MainWindow
         DockPanel.SetDock(later, Dock.Left); DockPanel.SetDock(download, Dock.Right);
         later.HorizontalAlignment = HorizontalAlignment.Left; download.HorizontalAlignment = HorizontalAlignment.Right;
         buttons.Children.Add(later); buttons.Children.Add(download);
-        // The body scrolls instead of the window: the window is fixed and sized to its content, and on a short working area
-        // FitToScreen caps it by MaxHeight — the body then scrolls while the buttons stay in place (audit P3 of 09.12).
-        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: true));
+        // The body does not scroll (issue #4): the notes field scrolls instead, so the window keeps a bounded height with its
+        // buttons in place; FitToScreen still caps it by MaxHeight on a short working area (audit P3 of 09.12).
+        dialog.Content = BackupDialogs.WithHeading(heading, DialogLayout.Frame(body, buttons, scrollBody: false));
         typography.ApplyDialog(dialog);
         later.Margin = download.Margin = new Thickness(0);
         dialog.Opened += (_, _) => download.Focus();

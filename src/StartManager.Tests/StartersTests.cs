@@ -67,6 +67,40 @@ public sealed class StartersTests : IDisposable
         Assert.Equal(PlatformArchitecture.X64, Assert.Single(Starters.Find([x64, x86])).Architecture);
     }
 
+    [Fact] public void TheMenuOffersOneStarterPerFamilyAndArchitectureWithoutABuild()
+    {
+        // The common starter of «a» serves two 8.3 x64 builds; «b» has its own 8.3 x64 starter; 8.3 x86 and 8.2 are other pairs.
+        File("a", "common", Name("1cestart"));
+        var old64 = Installation("a", "8.3.20.100", PlatformArchitecture.X64);
+        var new64 = Installation("a", "8.3.27.1989", PlatformArchitecture.X64);
+        var own64 = Installation("b", "8.3.25.1", PlatformArchitecture.X64);
+        var x86 = Installation("c", "8.3.18.1", PlatformArchitecture.X86);
+        File("d", "common", Name("1cestart"));
+        var old82 = Installation("d", "8.2.19.106", PlatformArchitecture.X86);
+        var found = Starters.Find([old64, new64, own64, x86, old82]);
+        Assert.Equal(4, found.Count);
+        var menu = Starters.Menu(found);
+        Assert.Equal(["1С:Предприятие 8.3 (x64)", "1С:Предприятие 8.3", "1С:Предприятие 8.2"], menu.Select(x => x.MenuLabel));
+        Assert.Equal([new Version(8, 3, 27, 1989), new Version(8, 3, 18, 1), new Version(8, 2, 19, 106)], menu.Select(x => x.Newest));
+        Assert.Equal(Path.Combine(folder, "a", "common", Name("1cestart")), menu[0].Executable);
+        Assert.Equal(x86.Executable, menu[1].Executable);
+        Assert.Equal(Path.Combine(folder, "d", "common", Name("1cestart")), menu[2].Executable);
+    }
+
+    [Fact] public void TheMenuNamesFamilyAndArchitectureAndPutsX64FirstOfEqualVersions()
+    {
+        var x86 = new PlatformStarter(Path.Combine(folder, "x86", Name("1cv8")), PlatformArchitecture.X86, new Version(8, 3, 27, 1989));
+        var arm = new PlatformStarter(Path.Combine(folder, "arm", Name("1cv8")), PlatformArchitecture.Arm64, new Version(8, 3, 27, 1989));
+        var x64 = new PlatformStarter(Path.Combine(folder, "x64", Name("1cv8")), PlatformArchitecture.X64, new Version(8, 3, 27, 1989));
+        var old = new PlatformStarter(Path.Combine(folder, "old", Name("1cestart")), PlatformArchitecture.X86, new Version(8, 2, 19, 106));
+        var menu = Starters.Menu([old, x86, arm, x64]);
+        Assert.Equal(x64, menu[0]);
+        Assert.Equal(4, menu.Count);
+        Assert.Equal(["1С:Предприятие 8.3 (x64)", "1С:Предприятие 8.3 (ARM64)", "1С:Предприятие 8.3", "1С:Предприятие 8.2"],
+            new[] { x64.MenuLabel, arm.MenuLabel, x86.MenuLabel, old.MenuLabel });
+        Assert.Empty(Starters.Menu([]));
+    }
+
     [Fact] public void TheMainButtonTakesTheStarterOfTheBasePlatformElseTheNewest()
     {
         File("a", "common", Name("1cestart"));

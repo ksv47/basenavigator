@@ -231,7 +231,7 @@ internal static class Program
     public static string? UpdateNotice { get; private set; }
 
     /// <summary>Arguments to start the program again after an update (without the helper arguments).</summary>
-    public static string[] RestartArguments => Environment.GetCommandLineArgs().Skip(1).ToArray();
+    public static string[] RestartArguments => DiagnosticArguments.RestartArguments(Environment.GetCommandLineArgs().Skip(1));
 
     private static void PrepareUpdateAtStart(DiagnosticArguments options)
     {

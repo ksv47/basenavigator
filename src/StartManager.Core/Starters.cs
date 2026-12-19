@@ -8,9 +8,12 @@ public sealed record PlatformStarter(string Executable, PlatformArchitecture Arc
 {
     public bool Common => Path.GetFileNameWithoutExtension(Executable).Equals("1cestart", StringComparison.OrdinalIgnoreCase);
     public string Family => $"{Newest.Major}.{Newest.Minor}";
+    private string ArchitectureSuffix => Architecture == PlatformArchitecture.X64 ? " (x64)" : Architecture == PlatformArchitecture.Arm64 ? " (ARM64)" : "";
 
-    public override string ToString() => $"1С:Предприятие {Family}" +
-        (Architecture == PlatformArchitecture.X64 ? " (x64)" : Architecture == PlatformArchitecture.Arm64 ? " (ARM64)" : "") +
+    /// <summary>The caption of the ▾ menu, as the original's items: the platform family and architecture, without a build.</summary>
+    public string MenuLabel => $"1С:Предприятие {Family}{ArchitectureSuffix}";
+
+    public override string ToString() => $"1С:Предприятие {Family}{ArchitectureSuffix}" +
         $" · {Newest}" + (Common ? "" : " · " + Path.GetFileName(Executable));
 }
 
@@ -65,6 +68,14 @@ public static class Starters
             })
             .OrderByDescending(x => x.Newest).ThenBy(x => x.Architecture != PlatformArchitecture.X64)];
     }
+
+    /// <summary>The ▾ menu: one starter per platform family and architecture, the newest of the pair, as the original's
+    /// family items offer no choice of a build. Newer first; of equal versions x64 comes first, as in <see cref="Find"/>.</summary>
+    public static IReadOnlyList<PlatformStarter> Menu(IReadOnlyList<PlatformStarter> starters) =>
+        [.. starters
+            .GroupBy(x => (x.Family, x.Architecture))
+            .Select(group => group.OrderByDescending(x => x.Newest).First())
+            .OrderByDescending(x => x.Newest).ThenBy(x => x.Architecture != PlatformArchitecture.X64)];
 
     /// <summary>The starter for the main button: of the platform the selected base starts with, else the newest one.</summary>
     public static PlatformStarter? Choose(IReadOnlyList<PlatformStarter> starters, string? baseExecutable)

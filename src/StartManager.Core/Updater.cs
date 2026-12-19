@@ -39,14 +39,27 @@ public sealed record UpdateProgress(UpdateStage Stage, long Received = 0, long? 
 }
 
 /// <summary>A release prepared for the helper. HelperError: the package is pending, but the helper did not start; the next start
-/// of the program starts it (Program.PrepareUpdateAtStart), so the version is applied after that run closes.</summary>
-public sealed record StagedUpdate(Version Version, string? HelperError)
+/// of the program starts it (Program.PrepareUpdateAtStart), so the version is applied after that run closes.
+/// RestartRequested: the user's install (the offer or the settings page) asked the helper to start the program again once it
+/// has applied the package; a restart requested without a helper stays pending for the helper of the next start.
+/// RestartError: that request could not be recorded; the package still installs on exit, without an automatic start.</summary>
+public sealed record StagedUpdate(Version Version, string? HelperError, bool RestartRequested = false, string? RestartError = null)
 {
     /// <summary>The status bar notice of the prepared release.</summary>
-    public string Notice => HelperError is null
-        ? $"Загружена версия {Version}; она будет установлена после закрытия программы"
-        : $"Загружена версия {Version}, но установщик не запустился ({HelperError.TrimEnd('.')}). " +
-          "Она будет установлена после следующего запуска и закрытия программы";
+    public string Notice
+    {
+        get
+        {
+            // Also said when the helper did not start now: the next start's helper reads the same marker and restarts after applying.
+            var restart = RestartError is { } error
+                ? $", но запросить автоматический перезапуск не удалось ({error.TrimEnd('.')}); запустите программу вручную"
+                : RestartRequested ? "; после установки программа запустится снова" : "";
+            return HelperError is null
+                ? $"Загружена версия {Version}; она будет установлена после закрытия программы{restart}"
+                : $"Загружена версия {Version}, но установщик не запустился ({HelperError.TrimEnd('.')}). " +
+                  $"Она будет установлена после следующего запуска и закрытия программы{restart}";
+        }
+    }
 }
 
 /// <summary>A running copy's hold on .run.lock (null if it could not be taken); Waited — files were being replaced at start.</summary>
@@ -287,6 +300,9 @@ public sealed class Updater
 
     /// <summary>Test hook: runs after the commit marker, before the staging folder is finished.</summary>
     internal static Action<string>? BeforeFinish { get; set; }
+
+    /// <summary>Test hook: runs right before the restart request is written; a failure it throws stands for an unwritable marker.</summary>
+    internal static Action? BeforeRequestRestart { get; set; }
 
     private static void EnsureUnchanged()
     {
@@ -646,12 +662,23 @@ public sealed class Updater
     }
 
     /// <summary>Prepares the release and starts the helper (window, background check and the update offer alike). A download
-    /// or check failure throws and leaves nothing pending; a helper that does not start is reported with the package kept.</summary>
+    /// or check failure throws and leaves nothing pending; a helper that does not start is reported with the package kept.
+    /// <paramref name="restart"/> is the user's own install («Загрузить» of the offer, «Установить обновление» of the settings):
+    /// the helper is asked to start the program again after it has applied the package. The background download, rollback
+    /// and the command line do not ask for it. The request is written only after the package is prepared; its failure is
+    /// reported in the result, the package stays for the usual install on exit.</summary>
     public StagedUpdate StageAndLaunch(ReleaseInfo release, Version current, string runtime, bool light, IEnumerable<string> restartArguments,
-        IProgress<UpdateProgress>? progress = null, CancellationToken cancel = default)
+        IProgress<UpdateProgress>? progress = null, CancellationToken cancel = default, bool restart = false)
     {
         Stage(release, runtime, light, progress, cancel);
-        return new(release.Version, TryLaunchHelper(current, restartArguments));
+        var requested = false;
+        string? requestError = null;
+        if (restart)
+        {
+            try { RequestRestart(); requested = true; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { requestError = ex.Message; }
+        }
+        return new(release.Version, TryLaunchHelper(current, restartArguments), requested, requestError);
     }
 
     /// <summary>LaunchHelper for prepared files: null when the helper started (or one already waits), else the reason.</summary>
@@ -695,7 +722,11 @@ public sealed class Updater
     }
 
     /// <summary>Asks the helper to start the program again after applying the update.</summary>
-    public void RequestRestart() => File.WriteAllText(Path.Combine(directory, PendingFolder, RestartMarker), "");
+    public void RequestRestart()
+    {
+        BeforeRequestRestart?.Invoke();
+        File.WriteAllText(Path.Combine(directory, PendingFolder, RestartMarker), "");
+    }
 
     private bool HelperRunning() => Directory.GetDirectories(directory, ".helper-*").Any(x => Held(Path.Combine(x, HelperLock)));
 

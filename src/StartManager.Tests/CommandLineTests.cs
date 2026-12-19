@@ -205,4 +205,20 @@ public sealed class CommandLineTests : IDisposable
         Assert.Contains("--minimized", CommandLineHelp.Text);
         Assert.Contains("только с --autostart", CommandLineHelp.Text);
     }
+
+    // Issue #5: the helper starts the updated program with the arguments of the run that installed it, but the autostart keys
+    // would hide or minimize the restarted window again: only those two are dropped.
+    [Fact]
+    public void RestartArgumentsDropTheStartupHidingAndKeepTheRest()
+    {
+        var settings = Path.Combine(root, "profile.json");
+        var list = Path.Combine(root, "bases.v8i");
+        Assert.Equal(["--settings", settings, "--portable", "--list", list, "--log-level", "debug"],
+            DiagnosticArguments.RestartArguments(["--autostart", "--minimized", "--settings", settings, "--portable", "--list", list, "--log-level", "debug"]));
+        Assert.Equal(["--portable"], DiagnosticArguments.RestartArguments(["--minimized", "--portable"]));
+        Assert.Empty(DiagnosticArguments.RestartArguments(["--autostart", "--minimized"]));
+        Assert.Empty(DiagnosticArguments.RestartArguments([]));
+        // A value that merely looks like a key stays: the helper copies the command line, it does not parse it again here.
+        Assert.Equal(["--settings", "a.json", "--autostart=1"], DiagnosticArguments.RestartArguments(["--settings", "a.json", "--autostart=1"]));
+    }
 }

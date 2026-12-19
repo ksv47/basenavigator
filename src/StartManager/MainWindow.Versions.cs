@@ -90,13 +90,34 @@ public sealed partial class MainWindow
     {
         if (loadFailed || reading || closed || bases.SelectedItem is not LibraryRow row) return;
         if (row is not ({ Entry: not null } or { Section: LibrarySection.None, Orphan: null })) return;
+        await AssignVersionTo(row);
+    }
+
+    // The cell of the «Платформа» column of a base or a group (issue #6): as the original's vstV8ListColumnDblClick, a double
+    // click in the column runs «Назначить версию» (actSetVersion), it does not start the base. The handled event stops the
+    // list's own double click; a usual click still selects the row, as the cell has only a transparent background.
+    private Grid VersionColumnCell(LibraryRow row)
+    {
+        var cell = new Grid { Background = Brushes.Transparent };
+        AutomationProperties.SetHelpText(cell, "Двойной щелчок — назначить версию платформы");
+        cell.DoubleTapped += (_, e) => { e.Handled = true; AssignVersionOnDoubleClick(row); };
+        return cell;
+    }
+
+    private async void AssignVersionOnDoubleClick(LibraryRow row)
+    {
+        if (loadFailed || reading || closed) return;
+        await AssignVersionTo(row);
+    }
+
+    private async Task AssignVersionTo(LibraryRow row)
+    {
         if (ListLocked() || CommonLocked(row.Entry) || row.Entry is null && CommonGroupLocked(row.Group)) return;
         var entry = row.Entry;
         if (entry is null && PlatformVersions.InGroup(library, row.Group).Count == 0) { status.Text = $"В группе «{row.Group}» нет информационных баз."; return; }
         var source = library.ListPath;
         var choice = await PlatformVersionWindow.Show(this, typography, entry?.PlatformRule?.Version ?? entry?.PlatformVersion ?? "",
-            entry?.PlatformRule?.Architecture ?? PlatformArchitecture.Any, library.Bases.Select(x => x.Executable).Append(library.Executable),
-            detail: entry?.Name ?? row.Group);
+            entry?.PlatformRule?.Architecture ?? PlatformArchitecture.Any, library.Bases.Select(x => x.Executable).Append(library.Executable));
         if (choice is null || closed) { RestoreListFocus(); return; }
         // The list may have been reread or replaced while the window was open.
         if (loadFailed || reading || source != library.ListPath || ListLocked()) { RestoreListFocus(); return; }

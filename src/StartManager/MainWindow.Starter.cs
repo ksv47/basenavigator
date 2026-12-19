@@ -7,8 +7,9 @@ using StartManager.Core;
 namespace StartManager;
 
 // The original's «1С:Стартер» (ButRunStarter): the standard window of 1C with its own list. The button starts the starter of the
-// platform the selected base starts with (or the newest one); ▾ lists the starters found (decision of the user 11.10.2026).
-// Nothing is passed to the starter and nothing is recorded; it does not need a selected base.
+// platform the selected base starts with (or the newest one); ▾ lists the starters found (decision of the user 11.10.2026) by
+// platform family and architecture, as the original's items, without a choice of build (issue #3). Nothing is passed to the
+// starter and nothing is recorded; it does not need a selected base.
 public sealed partial class MainWindow
 {
     private bool startingStarter;
@@ -22,7 +23,7 @@ public sealed partial class MainWindow
         var more = Action("", () => { });
         more.Content = UiIcons.Create("chevron-down", Math.Max(12, typography.IconSize - 4)); more.Padding = new Thickness(2, 0);
         more.MinHeight = launch.MinHeight; more.VerticalAlignment = VerticalAlignment.Stretch; more.BorderThickness = new Thickness(0, 1, 1, 1);
-        AutomationProperties.SetName(more, "Выбор стартера по версии"); ToolTip.SetTip(more, "Выбор стартера по версии");
+        AutomationProperties.SetName(more, "Выбор стартера по семейству и разрядности"); ToolTip.SetTip(more, "Выбор стартера по семейству и разрядности");
         more.Click += (_, _) => ShowStarterMenu(more);
         Grid.SetColumn(more, 1); panel.Children.Add(more);
         return panel;
@@ -46,6 +47,31 @@ public sealed partial class MainWindow
         return Starters.Choose(Starters.Find(installations), executable);
     }
 
+    // Issue #3: as in the original, the ▾ menu offers the platform family and architecture, not every installed build: one
+    // item per pair, starting the newest starter of it. On a machine with dozens of builds the list stays short.
+    private ContextMenu BuildStarterMenu(IReadOnlyList<PlatformStarter> found, Action<PlatformStarter>? run = null)
+    {
+        var launch = run ?? RunStarter;
+        var menu = ClassicMenu("Выбор стартера по семейству и разрядности");
+        var items = new List<Control>();
+        foreach (var starter in Starters.Menu(found))
+        {
+            var text = starter.MenuLabel;
+            var item = new MenuItem { Header = MenuHeader(text), Classes = { "scaled" } };
+            AutomationProperties.SetName(item, text); ToolTip.SetTip(item, starter.Executable);
+            item.Click += (_, _) => launch(starter);
+            items.Add(item);
+        }
+        if (items.Count == 0)
+        {
+            var notice = new MenuItem { Header = MenuHeader("Установленные платформы 1С не найдены"), Classes = { "scaled" }, IsEnabled = false };
+            AutomationProperties.SetName(notice, "Установленные платформы 1С не найдены");
+            items.Add(notice);
+        }
+        menu.ItemsSource = items;
+        return menu;
+    }
+
     private async void ShowStarterMenu(Control anchor)
     {
         IReadOnlyList<PlatformStarter> found;
@@ -53,19 +79,7 @@ public sealed partial class MainWindow
         try { found = await Task.Run(() => Starters.Find(FindInstallations(snapshot))); }
         catch (Exception ex) { status.Text = "Стартеры 1С не найдены: " + LegacyImport.ErrorMessage(ex); return; }
         if (closed) return;
-        var menu = ClassicMenu("Выбор стартера по версии");
-        var items = new List<Control>();
-        foreach (var starter in found)
-        {
-            var text = starter.ToString();
-            var item = new MenuItem { Header = MenuHeader(text), Classes = { "scaled" } };
-            AutomationProperties.SetName(item, text); ToolTip.SetTip(item, starter.Executable);
-            item.Click += (_, _) => RunStarter(starter);
-            items.Add(item);
-        }
-        if (items.Count == 0)
-            items.Add(new MenuItem { Header = MenuHeader("Установленные платформы 1С не найдены"), Classes = { "scaled" }, IsEnabled = false });
-        menu.ItemsSource = items;
+        var menu = BuildStarterMenu(found);
         menu.Placement = Avalonia.Controls.PlacementMode.BottomEdgeAlignedRight;
         menu.Closed += (_, _) => RestoreListFocus();
         menu.Open(anchor);

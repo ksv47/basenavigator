@@ -403,10 +403,14 @@ internal sealed class SettingsWindow : Window
                     try
                     {
                         var release = latest ?? throw new InvalidOperationException("Сначала проверьте обновления.");
-                        var staged = Create().StageAndLaunch(release, current, runtime, Program.LightBuild, Program.RestartArguments, progress, cancel.Token);
+                        // The user's own «Установить обновление»: once installed, the helper starts the new version again (issue #5).
+                        var staged = Create().StageAndLaunch(release, current, runtime, Program.LightBuild, Program.RestartArguments, progress, cancel.Token, restart: true);
                         latest = null;
                         if (staged.HelperError is not null) return staged.Notice + ".";
-                        return $"Версия {release.Version} готова и будет установлена после закрытия программы. Прежняя версия {current} сохранится для возврата.";
+                        return $"Версия {release.Version} готова и будет установлена после закрытия программы." +
+                            (staged.RestartError is { } restartError ? $" Автоматически перезапустить её не удалось ({restartError.TrimEnd('.')}); запустите программу вручную." : "") +
+                            (staged.RestartRequested ? " После установки программа запустится снова." : "") +
+                            $" Прежняя версия {current} сохранится для возврата.";
                     }
                     finally { finished = true; }
                 }, true);
@@ -598,7 +602,7 @@ internal sealed class SettingsWindow : Window
         // The original's «Кнопку "1С:Стартер"» (ShowStarterBtn).
         starterButton = new CheckBox { Content = Label("Кнопку «1С:Стартер»"), IsChecked = !saved.HideStarterButton };
         AutomationProperties.SetName(starterButton, "Отображать кнопку «1С:Стартер»");
-        ToolTip.SetTip(starterButton, "Стартер открывает штатное окно 1С со своим списком баз: для платформы выбранной базы, а «▾» — по версии.");
+        ToolTip.SetTip(starterButton, "Стартер открывает штатное окно 1С со своим списком баз: для платформы выбранной базы, а «▾» — по семейству и разрядности.");
         starterButton.IsCheckedChanged += (_, _) => Invalidate();
         // The original's group «Отображать:».
         var show = Panel(); show.Children.Add(starterButton);

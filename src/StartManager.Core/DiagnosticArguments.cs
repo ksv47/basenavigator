@@ -30,6 +30,12 @@ public sealed record DiagnosticArguments(string[] ApplicationArguments, string S
         return new(SettingsPath, list, id, Designer);
     }
 
+    /// <summary>Arguments for starting the program again after an update: those of this run, without the autostart keys —
+    /// «--autostart» and «--minimized» would start the restarted program minimized or hidden in the tray again; every other
+    /// argument (profiles «--settings», «--portable», the list, logging) is kept as it was.</summary>
+    public static string[] RestartArguments(IEnumerable<string> args) =>
+        args.Where(x => x is not ("--autostart" or "--minimized")).ToArray();
+
     public static DiagnosticArguments Parse(string[] args)
     {
         var remaining = new List<string>();
