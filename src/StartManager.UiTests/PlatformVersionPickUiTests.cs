@@ -46,8 +46,14 @@ public sealed class PlatformVersionPickUiTests
     private static void DoubleClick(MainWindow window, Control target)
     {
         window.UpdateLayout();
+        // A large interface font widens the columns and the right panel: the cell may be outside the list viewport,
+        // which scrolls horizontally (platform font metrics differ). Scroll it into view first, as a user would.
+        target.BringIntoView();
+        window.UpdateLayout();
         var point = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window);
         Assert.NotNull(point);
+        Assert.True(point!.Value.X >= 0 && point.Value.X <= window.ClientSize.Width && point.Value.Y >= 0 && point.Value.Y <= window.ClientSize.Height,
+            $"the cell center {point.Value} is outside the window client {window.ClientSize}; cell bounds {target.Bounds}");
         window.MouseDown(point!.Value, MouseButton.Left); window.MouseUp(point.Value, MouseButton.Left);
         window.MouseDown(point.Value, MouseButton.Left); window.MouseUp(point.Value, MouseButton.Left);
     }
