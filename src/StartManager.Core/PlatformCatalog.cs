@@ -22,6 +22,9 @@ public sealed record PlatformRule
     }
 }
 
+/// <summary>A 1CEStart settings file of this OS: its label in the service menu and its path.</summary>
+public sealed record StartConfigFile(string Label, string Path);
+
 public sealed record PlatformInstallation(string Executable, Version Version, PlatformArchitecture Architecture)
 {
     // The thin client starts only the enterprise mode; the designer needs 1cv8.
@@ -212,21 +215,28 @@ public static class PlatformCatalog
     /// <summary>DefaultVersion of 1CEStart for a record without Version; read once. Replaced by tests.</summary>
     public static Func<PlatformRule?> StartDefaultVersion { get; set; } = () => DefaultFromConfig.Value;
 
-    /// <summary>1CEStart settings: the user's file first, then the common one.</summary>
-    public static IEnumerable<string> StartConfigFiles()
+    /// <summary>1CEStart settings of this OS with the labels of the service menu: the user's file first, then the common one.</summary>
+    public static IReadOnlyList<StartConfigFile> StartConfigs()
     {
+        var result = new List<StartConfigFile>();
         if (OperatingSystem.IsWindows())
         {
-            foreach (var folder in new[] { Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.CommonApplicationData })
-                if (Environment.GetFolderPath(folder) is { Length: > 0 } root) yield return Path.Combine(root, "1C", "1CEStart", "1CEStart.cfg");
+            if (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) is { Length: > 0 } roaming)
+                result.Add(new("1CEStart.cfg (Roaming)", Path.Combine(roaming, "1C", "1CEStart", "1CEStart.cfg")));
+            if (Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) is { Length: > 0 } programData)
+                result.Add(new("1CEStart.cfg (ProgramData)", Path.Combine(programData, "1C", "1CEStart", "1CEStart.cfg")));
         }
         else
         {
             if (Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) is { Length: > 0 } home)
-                yield return Path.Combine(home, ".1C", "1cestart", "1cestart.cfg");
-            yield return "/opt/1cv8/common/1cestart.cfg";
+                result.Add(new("1cestart.cfg (пользовательский)", Path.Combine(home, ".1C", "1cestart", "1cestart.cfg")));
+            result.Add(new("1cestart.cfg (общий)", "/opt/1cv8/common/1cestart.cfg"));
         }
+        return result;
     }
+
+    /// <summary>1CEStart settings: the user's file first, then the common one.</summary>
+    public static IEnumerable<string> StartConfigFiles() => StartConfigs().Select(x => x.Path);
 
     /// <summary>First valid DefaultVersion: version[;bitness], e.g. 8.3;x86_64_prt. Unreadable files are skipped.
     /// Bitness is taken as a preference, like AppArch of the list: a missing x86 build does not block the start.</summary>

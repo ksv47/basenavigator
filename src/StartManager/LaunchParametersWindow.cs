@@ -19,7 +19,15 @@ internal sealed class LaunchParametersWindow : Window
     /// the catalog filling the height with the description of the selected key under it, the check boxes under a line, «Использовать
     /// версию» with one editable list on the line of the buttons. The window applies <paramref name="typography"/> itself: its least
     /// size follows the font.</remarks>
-    public LaunchParametersWindow(BaseEntry entry, bool designer, UiTypography typography, bool editString = false)
+    private static IReadOnlyList<LaunchParameters.Parameter> ReadCustomKeys(string? keysFile)
+    {
+        if (keysFile is null) return [];
+        try { return new LaunchKeysStore(keysFile).Load(); }
+        // A damaged UTF-8 file with a BOM must not block the window: the built-in catalog stays (G4 of the Grok review).
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.DecoderFallbackException) { return []; }
+    }
+
+    public LaunchParametersWindow(BaseEntry entry, bool designer, UiTypography typography, bool editString = false, string? keysFile = null)
     {
         Title = designer ? "Параметры запуска конфигуратора" : "Параметры запуска 1С:Предприятие 8";
         // As the original FormSelectParams: client 543×464 at 8 pt, the least 400×450, only «×» in the title bar.
@@ -46,7 +54,10 @@ internal sealed class LaunchParametersWindow : Window
         top.Children.Add(parameters);
         top.Children.Add(ParameterHint.For(parameters));
 
-        var keys = new ListBox { ItemsSource = LaunchParameters.Catalog, SelectedIndex = 0, MinHeight = 80,
+        // The built-in keys and the own dictionary of «Список параметров запуска» (v8keys.smc); a built-in key wins a duplicate.
+        var custom = ReadCustomKeys(keysFile);
+        var catalog = LaunchParameters.Catalog.Concat(custom.Where(x => !LaunchParameters.Catalog.Any(y => y.Key.Equals(x.Key, StringComparison.OrdinalIgnoreCase)))).ToList();
+        var keys = new ListBox { ItemsSource = catalog, SelectedIndex = 0, MinHeight = 80,
             Background = UiColors.Field, BorderBrush = UiColors.Line, BorderThickness = new Thickness(1) };
         AutomationProperties.SetName(keys, "Справочник параметров запуска");
         // The rows of the original's grid: a line and a little room; the selected one yellow, as the main list (step 3v, «Список выгрузок»).
@@ -59,7 +70,7 @@ internal sealed class LaunchParametersWindow : Window
         // weight, and follows a change of it: /DebuggerURL at 22 pt no longer pushes its description out of line (Linux check 27.10).
         void FitKey(TextBlock cell)
         {
-            void Fit() => cell.MinWidth = LaunchParameters.Catalog.Select(x => x.Key).Append("Параметр").Max(x => new FormattedText(x,
+            void Fit() => cell.MinWidth = catalog.Select(x => x.Key).Append("Параметр").Max(x => new FormattedText(x,
                 System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(cell.FontFamily, FontStyle.Normal, cell.FontWeight),
                 cell.FontSize, Brushes.Black).Width) + 8;
             cell.AttachedToVisualTree += (_, _) => Fit();

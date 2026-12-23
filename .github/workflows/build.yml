@@ -1,6 +1,8 @@
 ﻿# Build and tests on Windows and Linux for every push to main and every pull request.
 # Windows runs src/Test.ps1: Core coverage (90% lines / 90% branches) and the headless UI tests.
-# Linux runs the same build and unit tests without coverage, plus the headless UI tests. Nothing is published.
+# Linux runs the same build and unit tests without coverage, plus the headless UI tests.
+# After the tests each job also builds the self-contained single-file executable with build.ps1/build.sh and
+# smoke-tests its --version output locally in the job. Nothing is published or uploaded as a release artifact.
 name: Build and test
 
 on:
@@ -52,6 +54,33 @@ jobs:
       - name: Headless UI tests (Linux)
         if: runner.os == 'Linux'
         run: dotnet test src/StartManager.UiTests/StartManager.UiTests.csproj -c Release --blame-hang --blame-hang-timeout 3m
+      - name: Single-file build smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pwsh -NoProfile -File ./build.ps1
+          if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed with exit code $LASTEXITCODE" }
+          $version = & ./dist/win-x64/BaseNavigator.exe --version | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "BaseNavigator.exe --version failed with exit code $LASTEXITCODE" }
+          $version = $version.Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Unexpected --version output: '$version'" }
+          Write-Host "BaseNavigator --version: $version"
+      - name: Single-file build smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bash ./build.sh
+          if [[ ! -x ./dist/linux-x64/BaseNavigator ]]; then
+            echo "::error::build.sh did not produce ./dist/linux-x64/BaseNavigator" >&2
+            exit 1
+          fi
+          if ! version="$(./dist/linux-x64/BaseNavigator --version)"; then
+            echo "::error::BaseNavigator --version failed" >&2
+            exit 1
+          fi
+          echo "BaseNavigator --version: $version"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected --version output: '$version'" >&2
+            exit 1
+          fi
       - name: Vulnerable packages (report)
         continue-on-error: true
         run: dotnet list src/StartManager/StartManager.csproj package --vulnerable --include-transitive

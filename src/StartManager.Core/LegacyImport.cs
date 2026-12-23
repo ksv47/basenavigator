@@ -618,7 +618,7 @@ public static class LegacyImport
         if (Path.IsPathFullyQualified(value) && File.Exists(value)) return value;
         notices.Add("Путь клиента из оригинала недоступен на этой системе; клиент не перенесён."); return "";
     }
-    private static bool SameConnection(BaseEntry a, BaseEntry b)
+    internal static bool SameConnection(BaseEntry a, BaseEntry b)
     {
         if (a.Kind != b.Kind) return false;
         if (a.Kind == ConnectionKind.Web) return BaseEntry.SameWebAddress(a.Location, b.Location);

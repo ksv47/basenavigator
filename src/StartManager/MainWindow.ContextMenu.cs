@@ -295,8 +295,17 @@ public sealed partial class MainWindow
             }
             // As the original's pbV8ContextGroup: «Свойства группы» (actProperty) for a group too.
             items.Add(Command(MainCommand.Properties, "edit", EditSelected, group ? "Свойства группы…" : null));
-            // As the original: «Сводная информация» after a separator at the end of the base's menu.
-            if (entry is not null && target is { Orphan: null }) { items.Add(new Separator()); items.Add(Command(MainCommand.BaseInfo, "database", ShowBaseInfo)); }
+            // As the original: «Сводная информация» after a separator at the end of the base's menu, then for a file base
+            // «Проверить целостность файла БД» (actCheckDB1).
+            if (entry is not null && target is { Orphan: null })
+            {
+                items.Add(new Separator()); items.Add(Command(MainCommand.BaseInfo, "database", ShowBaseInfo));
+                if (entry.Kind == ConnectionKind.File)
+                {
+                    items.Add(new Separator());
+                    items.Add(Item("Проверить целостность файла БД", "check-all", null, ready, CheckDatabaseIntegrity));
+                }
+            }
         }
         if (target is { Orphan: not null } or { Section: LibrarySection.Orphans }) { items.Add(new Separator()); items.AddRange(OrphanMenu(target, state, Item)); }
         items.Add(new Separator());

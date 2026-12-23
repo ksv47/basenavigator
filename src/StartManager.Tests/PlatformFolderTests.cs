@@ -71,8 +71,9 @@ public sealed class PlatformFolderTests : IDisposable
     [Fact] public void ResolveUsesTheFoldersOfItsOwnLibrary()
     {
         var custom = Path.Combine(folder, "custom");
-        var client = RealisticClient(custom, "8.5.1.1343");
-        var rule = new PlatformRule { Version = "8.5.1.1343", Architecture = PlatformArchitecture.X64 };
+        // A deliberately synthetic build: the real 8.5.1.1343 installed on the test machine is another candidate of the rule.
+        var client = RealisticClient(custom, "8.99.1.1343");
+        var rule = new PlatformRule { Version = "8.99.1.1343", Architecture = PlatformArchitecture.X64 };
         var a = new Library { PlatformRule = rule, PlatformFolders = [custom] };
         var b = new Library { PlatformRule = rule };
         var entry = new BaseEntry { Name = "Б", Kind = ConnectionKind.Server, Location = "srv\\b" };

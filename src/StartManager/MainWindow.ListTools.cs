@@ -26,6 +26,7 @@ public sealed partial class MainWindow
             Item("Открыть каталог списка информационных баз", ready, OpenListFolder),
             new Separator(),
             Item("Сохранить список информационных баз…", ready, SaveListCopy),
+            Item("Загрузить список информационных баз из файла…", changes, ImportListFromFile),
             new Separator(),
             Item("Открыть список в текстовом редакторе", ready && shared, OpenListInEditor),
             new Separator(),
@@ -79,6 +80,94 @@ public sealed partial class MainWindow
             status.Text = $"Список сохранён: {path} (баз: {snapshot.Bases.Count}).";
         }
         catch (Exception ex) { AppLog.Warning("list.export.failed", ex); status.Text = "Список не сохранён: " + LegacyImport.ErrorMessage(ex); }
+    }
+
+    // The original's «Загрузить список баз из файла» (its 7.7 .dat list) in the 8.x form chosen by the user 21.12.2026:
+    // bases and groups of a chosen .v8i or .v8sx are added to the open list; the chosen file is not changed.
+    private async void ImportListFromFile()
+    {
+        if (loadFailed || reading || closed || ListLocked()) return;
+        string? path;
+        byte[] content;
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Загрузить список информационных баз из файла",
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("Список 1С") { Patterns = ["*.v8i"] },
+                    new FilePickerFileType("Снимок списка") { Patterns = ["*.v8sx"] }
+                ]
+            });
+            path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (path is null || closed) return;
+            if (loadFailed || reading || ListLocked()) return;
+            status.Text = "Чтение файла списка…";
+            content = await Task.Run(() => ListImport.ReadFile(path));
+        }
+        catch (Exception ex) { AppLog.Warning("list.import.read_failed", ex); status.Text = "Список не загружен: " + LegacyImport.ErrorMessage(ex); RestoreListFocus(); return; }
+        if (closed) return;
+        if (loadFailed || reading || ListLocked()) return;
+        var snapshot = library;
+        ListFileImportPreview preview;
+        try { preview = await Task.Run(() => ListImport.Preview(snapshot, content)); }
+        catch (Exception ex) { AppLog.Warning("list.import.preview_failed", ex); status.Text = "Список не загружен: " + LegacyImport.ErrorMessage(ex); RestoreListFocus(); return; }
+        if (closed) return;
+        if (!ReferenceEquals(library, snapshot)) { status.Text = "Список изменился во время чтения файла. Ничего не добавлено; повторите команду."; RestoreListFocus(); return; }
+        var warnings = preview.Warnings;
+        var lines = new List<string> { path };
+        if (preview.Added.Count == 0 && preview.AddedGroups.Count == 0)
+        {
+            lines.Add(preview.Duplicates > 0
+                ? $"Новых баз и групп нет: все базы уже есть в текущем списке (дубликатов: {preview.Duplicates})."
+                : "В выбранном файле нет информационных баз, которые можно добавить.");
+            AddImportWarnings(lines, warnings);
+            var error = warnings.Count > 0 && preview.Duplicates == 0;
+            status.Text = lines[1] + (warnings.Count > 0 ? $" Записей с ошибками: {warnings.Count}." : "");
+            await MessageBoxes.Inform(this, typography, "Загрузка списка информационных баз из файла", string.Join("\n", lines), error ? "error" : "info");
+            RestoreListFocus();
+            return;
+        }
+        var addedGroups = preview.AddedGroups;
+        lines.Add($"В файле баз: {preview.SourceBases}. Будет добавлено баз: {preview.Added.Count}" +
+            (addedGroups.Count > 0 ? $", новых групп: {addedGroups.Count}" : "") + ".");
+        if (preview.Duplicates > 0) lines.Add($"Пропущено дубликатов — такие подключения уже есть в списке: {preview.Duplicates}.");
+        if (addedGroups.Count > 0) lines.Add("Новые группы: " + string.Join(", ", addedGroups.Take(5)) + (addedGroups.Count > 5 ? $" и ещё {addedGroups.Count - 5}" : "") + ".");
+        lines.Add(sharedList is not null ? $"Список изменится: {library.ListPath}. Прежний список сохранится в .bak и в снимке." : "Локальный список изменится; прежний сохранится в .bak и в снимке.");
+        lines.Add("Выбранный файл не изменяется.");
+        AddImportWarnings(lines, warnings);
+        var confirmed = await MessageBoxes.Show<bool>(this, typography, "Загрузка списка информационных баз из файла", "question",
+            MessageBoxes.Text(null, lines),
+            [new MessageBoxes.Choice<bool>("Загрузить", true) { Default = true }, new MessageBoxes.Choice<bool>("Отмена", false) { Cancel = true }],
+            false);
+        if (closed) return;
+        if (!confirmed) { status.Text = "Загрузка списка отменена."; RestoreListFocus(); return; }
+        if (loadFailed || reading || ListLocked()) { RestoreListFocus(); return; }
+        if (!ReferenceEquals(library, snapshot)) { status.Text = "Список изменился во время загрузки. Ничего не добавлено; повторите команду."; RestoreListFocus(); return; }
+        try
+        {
+            AppLog.Info("list.import.begin");
+            if (await Persist(preview.Result))
+            {
+                Refresh();
+                status.Text = $"Загружено из файла {Path.GetFileName(path)}: добавлено баз {preview.Added.Count}" +
+                    (addedGroups.Count > 0 ? $", групп {addedGroups.Count}" : "") +
+                    (preview.Duplicates > 0 ? $", пропущено дубликатов {preview.Duplicates}" : "") + "." +
+                    (warnings.Count > 0 ? $" Записей с ошибками: {warnings.Count}." : "") + " " + SourceDescription();
+                AppLog.Info("list.import.done");
+            }
+        }
+        finally { RestoreListFocus(); }
+    }
+
+    private static void AddImportWarnings(List<string> lines, IReadOnlyList<string> warnings)
+    {
+        if (warnings.Count == 0) return;
+        lines.Add($"Записей с ошибками в файле: {warnings.Count}, они не добавлены.");
+        foreach (var warning in warnings.Take(3)) lines.Add(warning);
+        if (warnings.Count > 3) lines.Add($"и ещё {warnings.Count - 3}");
     }
 
     private async void OpenListInEditor()

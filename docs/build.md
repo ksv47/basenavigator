@@ -32,7 +32,8 @@ Claude Fable и GPT-6 Luna; независимый аудит каждого с�
 
 Тесты: `dotnet test src/StartManager.Tests -c Release` и `dotnet test src/StartManager.UiTests -c Release` (headless).
 На Windows `src/Test.ps1` дополнительно считает покрытие ядра (порог 90 % строк и ветвей). CI
-`.github/workflows/build.yml` собирает и проверяет проект на Windows и Linux.
+`.github/workflows/build.yml` собирает и проверяет проект на Windows и Linux, а также собирает автономный
+однофайловый вариант (`build.ps1`/`build.sh`) и проверяет его вывод `--version`; готовые файлы не публикуются.
 
 ## Структура
 

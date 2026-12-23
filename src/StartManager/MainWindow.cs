@@ -779,7 +779,7 @@ public sealed partial class MainWindow : Window
         if (loadFailed || reading || closed || (clicked ?? Selected()) is not { } entry) return;
         var source = ActivitySource;
         // The parameters as the start gets them: the branch's (Настройки платформы) before the base's own; kept once when unchanged.
-        var dialog = new LaunchParametersWindow(entry with { AdditionalParameters = PlatformBranches.ForStart(library, entry).EffectiveParameters }, designer, typography);
+        var dialog = new LaunchParametersWindow(entry with { AdditionalParameters = PlatformBranches.ForStart(library, entry).EffectiveParameters }, designer, typography, keysFile: LaunchKeysFile.PathOf(store.PathName));
         var options = await dialog.ShowDialog<LaunchOptions?>(this);
         if (options is null) { RestoreListFocus(); return; }
         // A reload while the modal dialog was open must not launch an old address under the new source.
@@ -1566,7 +1566,7 @@ public sealed partial class MainWindow : Window
             commonAtOpen is not null ? CommonReadOnly(commonAtOpen) + " Сохраняются только «Дополнительные параметры» — в настройках программы." : null,
             page, backupScenarios, backupWarning,
             sharedList is null ? ParametersPlace.Profile : ReadOnlyList is not null || CommonOf(entry) is not null ? ParametersPlace.ReadOnlyList : ParametersPlace.List,
-            CommonLists.ListFileOf(commonAtOpen, sharedList is not null ? library.ListPath : null), notice);
+            CommonLists.ListFileOf(commonAtOpen, sharedList is not null ? library.ListPath : null), notice, keysFile: LaunchKeysFile.PathOf(store.PathName));
         typography.ApplyDialog(dialog);
         // The least size grows with the font as the window does (as «Выбор группы»), so a large font keeps a page of a few rows.
         // At least its two buttons side by side and, in the narrow layout, the heading, a few sections and a page of several fields above
@@ -1829,7 +1829,7 @@ internal sealed class BaseDialog : Window
         string? passwordWarning, Func<BaseEntry, IReadOnlyDictionary<PasswordRole, string?>, string?, Task<string?>> saveEntry,
         Func<Window, string, IEnumerable<string>, string, Task<bool>> confirm, UiTypography? typography = null, BaseEntry? preset = null,
         string? readOnly = null, int startPage = 0, BackupScenarioSet? backupScenarios = null, string? backupWarning = null,
-        ParametersPlace parametersPlace = ParametersPlace.Profile, string? listFile = null, string? notice = null)
+        ParametersPlace parametersPlace = ParametersPlace.Profile, string? listFile = null, string? notice = null, string? keysFile = null)
     {
         var draftEntry = entry ?? new BaseEntry();
         // A new base may come with its connection (the original's «Подключить существующую информационную базу»).
@@ -2072,7 +2072,7 @@ internal sealed class BaseDialog : Window
         additional.InnerRightContent = DialogLayout.Ellipsis("Параметры запуска 1С:Предприятие 8…", async () =>
         {
             var editor = new LaunchParametersWindow((entry ?? new BaseEntry()) with { Name = name.Text?.Trim() is { Length: > 0 } shown ? shown : "Новая база",
-                AdditionalParameters = additional.Text ?? "" }, designer: false, typography ?? UiTypography.Default, editString: true);
+                AdditionalParameters = additional.Text ?? "" }, designer: false, typography ?? UiTypography.Default, editString: true, keysFile: keysFile);
             if (await editor.ShowDialog<string?>(this) is { } text) { additional.Text = text; additional.Focus(); additional.CaretIndex = text.Length; }
         });
         launchSettings.Children.Add(DialogLayout.Field("Дополнительные параметры:", additional));

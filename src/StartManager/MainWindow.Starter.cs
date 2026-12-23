@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         var launch = run ?? RunStarter;
         var menu = ClassicMenu("Выбор стартера по семейству и разрядности");
         var items = new List<Control>();
-        foreach (var starter in Starters.Menu(found))
+        foreach (var starter in found)
         {
             var text = starter.MenuLabel;
             var item = new MenuItem { Header = MenuHeader(text), Classes = { "scaled" } };
@@ -76,7 +76,7 @@ public sealed partial class MainWindow
     {
         IReadOnlyList<PlatformStarter> found;
         var snapshot = library;
-        try { found = await Task.Run(() => Starters.Find(FindInstallations(snapshot))); }
+        try { found = await Task.Run(() => Starters.Menu(FindInstallations(snapshot))); }
         catch (Exception ex) { status.Text = "Стартеры 1С не найдены: " + LegacyImport.ErrorMessage(ex); return; }
         if (closed) return;
         var menu = BuildStarterMenu(found);
@@ -99,7 +99,9 @@ public sealed partial class MainWindow
             }
             if (closed) return;
             if (starter is null) { status.Text = "Стартер 1С не найден: установленные платформы 1С не найдены."; return; }
-            await Task.Run(() => Starters.Start(starter));
+            // Only a starter chosen in the ▾ menu pins its architecture: the main button opens the usual starter of the
+            // base's platform, as before (no arguments). The menu item names its family and architecture explicitly.
+            await Task.Run(() => Starters.Start(starter, pinArchitecture: chosen is not null));
             AppLog.Info("starter.started");
             status.Text = $"Запущен стартер 1С: {starter}.";
         }
