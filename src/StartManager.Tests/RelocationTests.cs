@@ -261,6 +261,17 @@ public sealed class RelocationTests : IDisposable
         Assert.Equal(Path.Combine(newRoot, "bases"), Assert.Single(result.Sources.Values.Single().GroupFolders).Folder);
     }
 
+    [Fact] public void GroupColorsFollowMovedProfile()
+    {
+        ProfileRelocation.PortableRoot = newRoot;
+        var moved = ProfileRelocation.Detect(null, [ActivityStore.Source(Settings(oldRoot), "")], Settings(newRoot))!;
+        var color = new GroupColor { Group = "A", Category = 2 };
+        var result = moved.Apply(new Library { GroupColors = [color],
+            Sources = new() { ["local:x"] = new SourceSettings { GroupColors = [color] } } });
+        Assert.Equal(2, Groups.Color(result, "A"));
+        Assert.Equal(2, Groups.Color(result with { GroupColors = [.. result.Sources.Values.Single().GroupColors] }, "A"));
+    }
+
     [Fact] public void ListViewsFollowMovedProfileAndNewerViewWins()
     {
         ProfileRelocation.PortableRoot = newRoot;

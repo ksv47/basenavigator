@@ -3,7 +3,7 @@ using Xunit;
 
 namespace StartManager.Tests;
 
-// «1С:Стартер»: common/1cestart next to the version folders, else 1cv8s or 1cv8 of the installation; started without arguments.
+// «1С:Стартер»: 1cv8s or 1cv8 of the installation, else common/1cestart next to the version folders; started without arguments.
 public sealed class StartersTests : IDisposable
 {
     private readonly string folder = Path.Combine(Path.GetTempPath(), "bn-starter-" + Guid.NewGuid().ToString("N"));
@@ -24,17 +24,35 @@ public sealed class StartersTests : IDisposable
     private string Own(string root, string version, string client = "1cv8s") =>
         OperatingSystem.IsWindows() ? File(root, version, "bin", Name(client)) : File(root, "x86_64", version, Name(client));
 
-    [Fact] public void TheCommonStarterServesAllVersionsOfItsFolder()
+    // Issue #3, 24.12.2026: 1cestart opens the newest version of the machine, whatever version it lies beside.
+    [Fact] public void EachInstallationHasItsOwnStarterBesideTheCommonOne()
     {
         var common = File("1cv8", "common", Name("1cestart"));
         var older = Installation("1cv8", "8.3.24.1691");
+        var olderOwn = Own("1cv8", "8.3.24.1691");
         var newer = Installation("1cv8", "8.3.27.1989");
+        var newerOwn = Own("1cv8", "8.3.27.1989");
+        var found = Starters.Find([older, newer]);
+        Assert.Equal([newerOwn, olderOwn], found.Select(x => x.Executable));
+        Assert.DoesNotContain(found, x => x.Common || x.Executable == common);
+        Assert.Equal("1С:Предприятие 8.3 (x64) · 8.3.27.1989 · " + Name("1cv8s"), found[0].ToString());
+        Assert.Equal(olderOwn, Starters.For(older.Executable));
+        Assert.Equal(olderOwn, Starters.Choose(found, older.Executable)!.Executable);
+    }
+
+    // Only thin clients without a launcher are left to the common starter; it serves all of them.
+    [Fact] public void TheCommonStarterServesTheVersionsWithoutALauncher()
+    {
+        var common = File("1cv8", "common", Name("1cestart"));
+        var older = Installation("1cv8", "8.3.24.1691", client: "1cv8c");
+        var newer = Installation("1cv8", "8.3.27.1989", client: "1cv8c");
         var starter = Assert.Single(Starters.Find([older, newer]));
         Assert.Equal(common, starter.Executable);
         Assert.True(starter.Common);
         Assert.Equal(new Version(8, 3, 27, 1989), starter.Newest);
         Assert.Equal("1С:Предприятие 8.3 (x64) · 8.3.27.1989", starter.ToString());
-        Assert.Equal(common, Starters.For(older.Executable));
+        Assert.Equal(starter, Starters.Choose([starter], older.Executable));
+        Assert.Equal(starter, Assert.Single(Starters.Menu([older, newer])));
     }
 
     [Fact] public void WithoutTheCommonStarterTheInstallationGivesItsOwnClient()
@@ -73,7 +91,6 @@ public sealed class StartersTests : IDisposable
     [Fact] public void TheMenuOffersOneStarterPerFamilyAndArchitectureWithoutABuild()
     {
         // «a» has two 8.3 x64 builds under common, «b» has the same pair in another root; 8.3 x86 and 8.2 are other pairs.
-        // The shared pair makes each a build use its own launcher; the menu still collapses the builds to the newest one.
         File("a", "common", Name("1cestart"));
         var old64 = Installation("a", "8.3.20.100", PlatformArchitecture.X64);
         Own("a", "8.3.20.100");
@@ -91,76 +108,48 @@ public sealed class StartersTests : IDisposable
         Assert.Equal(newOwn, menu[0].Executable);
         Assert.False(menu[0].Common);
         Assert.Equal(x86.Executable, menu[1].Executable);
-        Assert.Equal(Path.Combine(folder, "d", "common", Name("1cestart")), menu[2].Executable);
-    }
-
-    // A peer outside the standard installation layout (RootOf == null) must not count as another root sharing the pair.
-    [Fact] public void AClientOutsideTheInstallationLayoutIsNotAnotherRootWithTheSamePair()
-    {
-        var common = File("c", "common", Name("1cestart"));
-        var full = Installation("c", "8.5.4.2072");
-        var fullOwn = Own("c", "8.5.4.2072");
-        var stray = new PlatformInstallation(File("stray", "tools", Name("1cv8")), new Version(8, 5, 4, 2072), PlatformArchitecture.X64);
-        Assert.Equal(common, Starters.For(full.Executable));
-        foreach (var order in new[] { new[] { full, stray }, new[] { stray, full } })
-        {
-            var found = Starters.Find(order);
-            Assert.Contains(found, x => x.Executable == common);
-            Assert.DoesNotContain(found, x => x.Executable == fullOwn);
-            var item = Assert.Single(Starters.Menu(order), x => x.MenuLabel == "1С:Предприятие 8.5 (x64)");
-            Assert.Equal(common, item.Executable);
-            Assert.True(item.Common);
-        }
+        Assert.Equal(old82.Executable, menu[2].Executable);
     }
 
     // A stray peer whose path sorts before the standard root must not take the family menu item.
     [Fact] public void TheMenuPrefersAStandardRootOverANonLayoutPeerOfEqualVersion()
     {
-        var common = File("z", "common", Name("1cestart"));
+        File("z", "common", Name("1cestart"));
         var full = Installation("z", "8.5.4.2072");
-        Own("z", "8.5.4.2072");
+        var own = Own("z", "8.5.4.2072");
         var stray = new PlatformInstallation(File("a", "tools", Name("1cv8")), new Version(8, 5, 4, 2072), PlatformArchitecture.X64);
         foreach (var order in new[] { new[] { full, stray }, new[] { stray, full } })
         {
             var item = Assert.Single(Starters.Menu(order), x => x.MenuLabel == "1С:Предприятие 8.5 (x64)");
-            Assert.Equal(common, item.Executable);
-            Assert.True(item.Common);
+            Assert.Equal(own, item.Executable);
         }
     }
 
-    [Fact] public void TheMenuCollapsesBuildsOfOneFamilyUnderTheCommonStarterOfASingleRoot()
-    {
-        var common = File("c", "common", Name("1cestart"));
-        var older = Installation("c", "8.3.24.1691");
-        var newer = Installation("c", "8.3.27.1989");
-        var menu = Assert.Single(Starters.Menu([older, newer]));
-        Assert.Equal(common, menu.Executable);
-        Assert.True(menu.Common);
-        Assert.Equal(new Version(8, 3, 27, 1989), menu.Newest);
-        Assert.Equal("1С:Предприятие 8.3 (x64)", menu.MenuLabel);
-    }
-
-    // Issue #3 comment of 20.12.2026: a newer family in the same root must not hide the builds of an older family
-    // behind the root's common starter. The 8.3 x64 item takes the newest 8.3 installation, not an older standalone.
-    [Fact] public void TheMenuOffersTheNewestBuildOfAFamilyEvenWhenACommonStarterServesANewerFamily()
+    // Issue #3 comments of 20.12 and 24.12.2026: every item opens its own version, not what the root's common starter
+    // chooses; the 8.3 x64 item takes the newest 8.3 installation, not an older standalone.
+    [Fact] public void EveryItemOfTheMenuStartsTheNewestBuildOfItsOwnPair()
     {
         File("c", "common", Name("1cestart"));
         var c85 = Installation("c", "8.5.1.100");
-        Own("c", "8.5.1.100");
+        var c85s = Own("c", "8.5.1.100");
         var c83 = Installation("c", "8.3.27.2214");
         var c83s = Own("c", "8.3.27.2214");
         File("c-x86", "common", Name("1cestart"));
         var x85 = Installation("c-x86", "8.5.1.100", PlatformArchitecture.X86);
-        Own("c-x86", "8.5.1.100");
+        var x85s = Own("c-x86", "8.5.1.100");
         var d83 = Installation("d", "8.3.27.2130");
         var d83s = Own("d", "8.3.27.2130");
         var menu = Starters.Menu([c85, c83, x85, d83]);
         Assert.Equal(["1С:Предприятие 8.5 (x64)", "1С:Предприятие 8.5", "1С:Предприятие 8.3 (x64)"], menu.Select(x => x.MenuLabel));
-        Assert.Equal(Path.Combine(folder, "c", "common", Name("1cestart")), menu[0].Executable);
-        Assert.Equal(Path.Combine(folder, "c-x86", "common", Name("1cestart")), menu[1].Executable);
+        Assert.Equal(c85s, menu[0].Executable);
+        Assert.Equal(x85s, menu[1].Executable);
         Assert.Equal(c83s, menu[2].Executable);
         Assert.Equal(new Version(8, 3, 27, 2214), menu[2].Newest);
         Assert.NotEqual(d83s, menu[2].Executable);
+        // 8.2 beside 8.5: the common starter would open 8.5.
+        var c82 = Installation("c", "8.2.19.130", PlatformArchitecture.X86);
+        var c82s = Own("c", "8.2.19.130");
+        Assert.Equal(c82s, Assert.Single(Starters.Menu([c85, c82]), x => x.Family == "8.2").Executable);
     }
 
     [Fact] public void TheMenuNamesFamilyAndArchitectureAndPutsX64FirstOfEqualVersions()
@@ -205,8 +194,7 @@ public sealed class StartersTests : IDisposable
     }
 
     // Issue #3, 20.12.2026: the full C tree and the earlier thin F tree have the same 8.5.4.2072 x64 pair.
-    // The root's common 1cestart chooses F (the thin client without vrsbase.dll); the full installation's own
-    // launcher must win regardless of the order in which the installations arrive.
+    // The full installation's launcher must win regardless of the order in which the installations arrive.
     [Fact] public void TheMenuUsesTheOwnStarterOfTheFullTreeWhenAnotherTreeHasTheSamePair()
     {
         var common = File("c", "common", Name("1cestart"));
@@ -241,25 +229,6 @@ public sealed class StartersTests : IDisposable
             Assert.Equal(fullOwn, Starters.Choose(found, full.Executable)!.Executable);
             Assert.Equal(fullOwn, Starters.Choose(found, null)!.Executable);
         }
-    }
-
-    // Moving the 8.5 pair of a root to its own launcher must not make the root's common starter belong to its older
-    // family: 8.3 still takes its own starter because the common one belongs to the root's newest pair, 8.5.
-    [Fact] public void AConflictInOneFamilyDoesNotGiveCommonToAnotherFamilyOfTheRoot()
-    {
-        var common = File("c", "common", Name("1cestart"));
-        var c85 = Installation("c", "8.5.1.1343");
-        Own("c", "8.5.1.1343");
-        var c83 = Installation("c", "8.3.27.2214");
-        var c83Own = Own("c", "8.3.27.2214");
-        var f85 = Installation("f", "8.5.4.2072");
-        var f85Own = Own("f", "8.5.4.2072");
-        var menu = Starters.Menu([c85, c83, f85]);
-        Assert.Equal(["1С:Предприятие 8.5 (x64)", "1С:Предприятие 8.3 (x64)"], menu.Select(x => x.MenuLabel));
-        Assert.Equal(f85Own, menu[0].Executable);
-        Assert.Equal(c83Own, menu[1].Executable);
-        Assert.False(menu[1].Common);
-        Assert.NotEqual(common, menu[1].Executable);
     }
 
     [Fact] public void TheMainButtonTakesTheStarterOfTheBasePlatformElseTheNewest()
@@ -312,6 +281,8 @@ public sealed class StartersTests : IDisposable
         Assert.Empty(Starters.StartInfo(starter with { Architecture = PlatformArchitecture.Any }, pinArchitecture: true).ArgumentList);
         Assert.Empty(Starters.StartInfo(starter with { Architecture = PlatformArchitecture.X64 }, pinArchitecture: false).ArgumentList);
         Assert.Empty(Starters.StartInfo(starter).ArgumentList);
+        // 8.2 does not know the key; its own launcher needs none.
+        Assert.Empty(Starters.StartInfo(starter with { Newest = new(8, 2, 19, 130), Architecture = PlatformArchitecture.X86 }, pinArchitecture: true).ArgumentList);
     }
 
     [Fact] public void TheButtonIsShownByDefault()

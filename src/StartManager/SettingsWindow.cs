@@ -34,6 +34,8 @@ internal sealed class SettingsWindow : Window
     private UiTypography dialogType;
     /// <summary>F1 and Alt+F1: «Краткая справка» at its section «Настройки программы» (the owner opens it).</summary>
     public Action? HelpRequested { get; set; }
+    /// <summary>Restarts the program for the prepared version (the owner closes it as «Выход» does); the reason when it stays open.</summary>
+    public Func<Updater, string?>? RestartRequested { get; set; }
     private readonly List<Button> footerButtons = [];
     private readonly List<(TextBlock Label, Border Mark)> navigationLabels = [];
     private readonly Border frame;
@@ -46,6 +48,10 @@ internal sealed class SettingsWindow : Window
     private CheckBox otherRepository = null!;
     private TextBox updateRepository = null!;
     private NumericUpDown keepVersions = null!;
+    // «Прокси» for the updates of the program (issue #8): the original's page «PROXY».
+    private RadioButton proxyNone = null!, proxySystem = null!, proxyManual = null!;
+    private TextBox proxyServer = null!, proxyPort = null!, proxyUser = null!, proxyPassword = null!;
+    private string savedProxyPassword = "";
     // Order of the original: notify, download, off.
     private static readonly UpdateMode[] UpdateModes = [UpdateMode.Notify, UpdateMode.Download, UpdateMode.Off];
     // Order of the original's «Действие после запуска 1С»: minimize, tray, close, nothing.
@@ -140,10 +146,11 @@ internal sealed class SettingsWindow : Window
         var design = Item("Оформление", "appearance", true); design.ItemsSource = new[] { style };
         var general = Item("Общее", "general", true);
         var update = Item("Автообновление", "update", true);
-        // The original's «Сценарии резервирования» with «Параметры» under it, before «Автообновление» (PROXY is not made).
+        // The original's «Сценарии резервирования» with «Параметры» under it, then PROXY, before «Автообновление».
         var backupItem = Item("Сценарии резервирования", "backup", true);
         var backupOptions = Item("Параметры", "backupOptions"); backupItem.ItemsSource = new[] { backupOptions };
-        navigation.ItemsSource = new[] { general, bases, launching, design, backupItem, update };
+        var proxyItem = Item("Прокси", "proxy", true);
+        navigation.ItemsSource = new[] { general, bases, launching, design, backupItem, proxyItem, update };
         navigation.SelectionChanged += (_, _) =>
         {
             if (navigation.SelectedItem is TreeViewItem { Tag: string key } selected)
@@ -185,7 +192,7 @@ internal sealed class SettingsWindow : Window
             e.Handled = true; help();
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         BuildPages();
-        navigation.SelectedItem = section switch { "general" => general, "appearance" => style, "lists" => lists, "common" => common, "versions" => versions, "branches" => branchesItem, "import" => import, "update" => update, "backup" => backupItem, "backupOptions" => backupOptions, _ => platform };
+        navigation.SelectedItem = section switch { "general" => general, "appearance" => style, "lists" => lists, "common" => common, "versions" => versions, "branches" => branchesItem, "import" => import, "update" => update, "proxy" => proxyItem, "backup" => backupItem, "backupOptions" => backupOptions, _ => platform };
         UiTypography.FitOnScreenChanges(this);
         Closed += (_, _) => closed = true;
         Closing += (_, e) =>
@@ -324,7 +331,7 @@ internal sealed class SettingsWindow : Window
         var source = Panel();
         // The original's grey lblUpdNote: one line; the conditions in its tooltip and the help.
         var sourceNote = Note($"Выпуски берутся из публичного репозитория {GitHubReleaseSource.DefaultRepository} по HTTPS.");
-        ToolTip.SetTip(sourceNote, "Системный прокси или переменная окружения HTTPS_PROXY; раздел PROXY — в планах. " +
+        ToolTip.SetTip(sourceNote, "Прокси — на странице «Прокси». " +
             "Для закрытого репозитория нужен GitHub CLI (gh) с выполненным «gh auth login»; токен хранит gh, программа его не читает.");
         source.Children.Add(sourceNote);
         otherRepository = new CheckBox { Content = Label("Использовать другой репозиторий:"), IsChecked = saved.UpdateRepository.Length > 0 };
@@ -339,6 +346,8 @@ internal sealed class SettingsWindow : Window
         var runtime = Updater.CurrentRuntime;
         var current = Program.CurrentVersion;
         Updater Create() => Program.CreateUpdater(saved.UpdateRepository, saved.KeepVersions);
+        // Asks GitHub, so with the proxy; called off the UI thread (it reads the saved password).
+        Updater Online() => Program.CreateUpdater(saved.UpdateRepository, saved.KeepVersions, (saved.UpdateProxy, settingsPath));
         // Restoring from this page trims with the number shown, applied or not (Grok audit 15.10).
         int Shown() => keepVersions.Value is { } shown && shown >= 1 && shown <= Updater.MaxKeep ? (int)decimal.Truncate(shown) : saved.KeepVersions;
         // Information about the archive is optional: a locked or unreadable file must not stop the settings window.
@@ -383,9 +392,11 @@ internal sealed class SettingsWindow : Window
             catch (Exception ex) { AppLog.Warning("update.failed", ex); status.Text = "Не выполнено: " + LegacyImport.ErrorMessage(ex); }
             finally { Busy(false); }
         }
-        check = Command("Проверить сейчас", async () => await Run("Проверка выпусков на GitHub…", () =>
+        // The check uses the saved settings: an unapplied proxy or repository is not taken for a checked one.
+        check = Command("Проверить сейчас", async () => await Run(Dirty ? "Проверка выпусков на GitHub с сохранёнными настройками, без неприменённых изменений…"
+            : "Проверка выпусков на GitHub…", () =>
         {
-            latest = Create().Latest();
+            latest = Online().Latest();
             return Installed() + (latest.Version > current ? $" Доступна версия {latest.Version}." : $" Последний выпуск {latest.Version} — обновление не требуется.");
         }, false));
         // The running program is never replaced: files are prepared and applied by a helper after the program exits.
@@ -394,6 +405,7 @@ internal sealed class SettingsWindow : Window
         {
             using var cancel = new CancellationTokenSource();
             var finished = false;
+            StagedUpdate? prepared = null;
             var progress = new Progress<UpdateProgress>(p => { if (!finished) { status.Text = p.Text; ShowUpdateProgress(bar, p); } });
             updateDownload = cancel; bar.IsIndeterminate = true; bar.IsVisible = true;
             try
@@ -403,20 +415,19 @@ internal sealed class SettingsWindow : Window
                     try
                     {
                         var release = latest ?? throw new InvalidOperationException("Сначала проверьте обновления.");
-                        // The user's own «Установить обновление»: once installed, the helper starts the new version again (issue #5).
-                        var staged = Create().StageAndLaunch(release, current, runtime, Program.LightBuild, Program.RestartArguments, progress, cancel.Token, restart: true);
-                        latest = null;
+                        var staged = Online().StageAndLaunch(release, current, runtime, Program.LightBuild, Program.RestartArguments, progress, cancel.Token);
+                        latest = null; prepared = staged;
                         if (staged.HelperError is not null) return staged.Notice + ".";
                         return $"Версия {release.Version} готова и будет установлена после закрытия программы." +
-                            (staged.RestartError is { } restartError ? $" Автоматически перезапустить её не удалось ({restartError.TrimEnd('.')}); запустите программу вручную." : "") +
-                            (staged.RestartRequested ? " После установки программа запустится снова." : "") +
                             $" Прежняя версия {current} сохранится для возврата.";
                     }
                     finally { finished = true; }
                 }, true);
             }
             finally { updateDownload = null; bar.IsVisible = false; }
-            if (closeAfterUpdate && !closed) Close();
+            if (closeAfterUpdate && !closed) { Close(); return; }
+            // The restart is the user's answer now, not a side effect of a later «Выход» (issue #5).
+            if (prepared is { HelperError: null } ready && !closed && await UpdateRestart.Ask(this, dialogType, ready.Version, Dirty) && !closed) Restart();
         });
         rollback = Command("Восстановить версию…", async () =>
         {
@@ -430,14 +441,12 @@ internal sealed class SettingsWindow : Window
             var updater = CreateShown();
             await Run("Подготовка возврата…", () => RestoreVersionWindow.Restore(updater, chosen, current), true);
         });
-        restart = Command("Перезапустить сейчас", () =>
+        void Restart() { if (RestartRequested?.Invoke(Create()) is { } refused && !closed) status.Text = refused; }
+        restart = Command("Перезапустить сейчас", async () =>
         {
-            try
-            {
-                Create().RequestRestart();
-                if (Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { status.Text = "Не выполнено: " + LegacyImport.ErrorMessage(ex); }
+            // The window closes with the program: unapplied changes are named first.
+            if (Dirty && !await UpdateRestart.AskUnapplied(this, dialogType) || closed) return;
+            Restart();
         });
         restart.IsVisible = false;
         manual.Children.Add(status);
@@ -449,6 +458,102 @@ internal sealed class SettingsWindow : Window
 
         return Page(Group("Автообновление", page), Group("Источник получения обновлений", source), Group("Текущая версия", manual));
     }
+    // The original's page «PROXY»: the three ways in its order, the fields of the manual one under it. «Получить настройки из IE» and
+    // the button of the browser's properties are not taken over.
+    private Control ProxyPage()
+    {
+        var panel = Panel();
+        var settings = saved.UpdateProxy;
+        RadioButton Way(string caption, UpdateProxyMode mode)
+        {
+            var radio = new RadioButton { Content = Label(caption), GroupName = "update-proxy", IsChecked = settings.Mode == mode };
+            AutomationProperties.SetName(radio, caption);
+            panel.Children.Add(radio); return radio;
+        }
+        TextBox Short(string name, string value)
+        {
+            var box = Field(name, value); box.SetValue(DialogLayout.LeastWidthProperty, Math.Round(dialogType.DialogSize * 8)); return box;
+        }
+        proxyNone = Way("Без прокси", UpdateProxyMode.None);
+        proxySystem = Way("Использовать системные настройки прокси", UpdateProxyMode.System);
+        ToolTip.SetTip(proxySystem, OperatingSystem.IsWindows()
+            ? "Прокси Windows или переменная окружения HTTPS_PROXY. Доменному прокси отвечает учётная запись Windows."
+            : "Переменная окружения HTTPS_PROXY.");
+        proxyManual = Way("Ручная настройка прокси:", UpdateProxyMode.Manual);
+        proxyServer = Short("Адрес прокси для обновлений", settings.Server);
+        proxyPort = Short("Порт прокси для обновлений", settings.Port); DialogLayout.PortInput(proxyPort);
+        proxyUser = Short("Пользователь прокси для обновлений", settings.User);
+        ToolTip.SetTip(proxyUser, "Для доменной учётной записи — ДОМЕН\\имя." + (OperatingSystem.IsWindows() ? " Пустое поле — учётная запись Windows." : ""));
+        proxyPassword = Short("Пароль прокси для обновлений", ""); proxyPassword.PasswordChar = '\u25CF';
+        savedProxyPassword = "";
+        proxyPasswordRead = ReadProxyPassword(settings, proxyPassword);
+        var fields = new StackPanel { Margin = new Thickness(24, 0, 0, 0) };
+        fields.Children.Add(DialogLayout.Columns([DialogLayout.Field("Адрес:", proxyServer), DialogLayout.Field("Пользователь:", proxyUser)],
+            [DialogLayout.Field("Порт:", proxyPort), DialogLayout.Field("Пароль:", proxyPassword)], Math.Round(dialogType.DialogSize * 16)));
+        panel.Children.Add(fields);
+        panel.Children.Add(Note("Прокси используется для проверки и загрузки обновлений БазоНавигатора. На запуск баз 1С он не влияет."));
+        panel.Children.Add(Note("Пароль хранится зашифрованным в папке настроек, ключ — рядом: кто скопирует папку целиком, сможет его прочитать."));
+        void Show() => fields.IsEnabled = proxyManual.IsChecked == true;
+        foreach (var way in new[] { proxyNone, proxySystem, proxyManual }) way.IsCheckedChanged += (_, _) => { Show(); Invalidate(); };
+        // The saved password was typed for the saved proxy and user: it does not go to another one (as ProxyPassword of the bases).
+        foreach (var box in new[] { proxyServer, proxyPort, proxyUser })
+            box.TextChanged += (_, _) => { if (savedProxyPassword.Length > 0 && proxyPassword.Text == savedProxyPassword && !SameProxy()) proxyPassword.Text = ""; Invalidate(); };
+        proxyPassword.TextChanged += (_, _) => Invalidate();
+        Show();
+        return Page(Group("Настройки прокси для доступа в Интернет", panel));
+    }
+
+    /// <summary>Tests: called on the worker thread before the vault is read or written.</summary>
+    internal static Action? BeforeProxyVault { get; set; }
+
+    // The settings folder may be slow (a network one): the page opens without waiting for the saved password (Luna audit 26.12).
+    private Task proxyPasswordRead = Task.CompletedTask;
+    private async Task ReadProxyPassword(UpdateProxySettings settings, TextBox box)
+    {
+        string read; var touched = false;
+        void Touched(object? sender, AvaloniaPropertyChangedEventArgs e) => touched |= e.Property == TextBox.TextProperty;
+        box.PropertyChanged += Touched;
+        try { read = await Task.Run(() => { BeforeProxyVault?.Invoke(); return UpdateProxy.SavedPassword(settings, settingsPath) ?? ""; }); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            AppLog.Warning("update.proxy.password.failed", ex);
+            box.PlaceholderText = "сохранённый не читается"; return;
+        }
+        finally { box.PropertyChanged -= Touched; }
+        // The page was built anew meanwhile, or its window closed.
+        if (closed || !ReferenceEquals(box, proxyPassword)) return;
+        savedProxyPassword = read;
+        // What was typed or cleared meanwhile stays; for another proxy the saved password is not offered.
+        if (!touched && SameProxy()) box.Text = read;
+        else Invalidate();
+    }
+
+    private bool SameProxy() => ((proxyServer.Text ?? "").Trim(), (proxyPort.Text ?? "").Trim(), (proxyUser.Text ?? "").Trim()) ==
+        (saved.UpdateProxy.Server.Trim(), saved.UpdateProxy.Port.Trim(), saved.UpdateProxy.User.Trim());
+
+    private UpdateProxySettings ReadProxy()
+    {
+        var read = saved.UpdateProxy with
+        {
+            Mode = proxyManual.IsChecked == true ? UpdateProxyMode.Manual : proxyNone.IsChecked == true ? UpdateProxyMode.None : UpdateProxyMode.System,
+            Server = (proxyServer.Text ?? "").Trim(), Port = (proxyPort.Text ?? "").Trim(), User = (proxyUser.Text ?? "").Trim()
+        };
+        if (read.Mode == UpdateProxyMode.Manual)
+        {
+            read.Address();
+            if (read.User.Length == 0 && proxyPassword.Text is { Length: > 0 }) throw new ArgumentException("Прокси: укажите пользователя, для которого введён пароль.");
+        }
+        return read;
+    }
+
+    /// <summary>The password follows the saved profile; a vault that cannot be written is said, the other settings stay saved.</summary>
+    private static async Task<string?> SaveProxyPassword(UpdateProxySettings settings, string settingsPath, string password)
+    {
+        try { await Task.Run(() => { BeforeProxyVault?.Invoke(); UpdateProxy.SavePassword(settings, settingsPath, settings.User.Length == 0 ? null : password); }); return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        { AppLog.Warning("update.proxy.password.failed", ex); return "Настройки сохранены, но пароль прокси — нет: " + LegacyImport.ErrorMessage(ex); }
+    }
+
     /// <summary>The bar of the preparation of a release: hidden until it starts, running while the size is not known.</summary>
     internal static ProgressBar UpdateBar()
     {
@@ -506,7 +611,7 @@ internal sealed class SettingsWindow : Window
         if (key != selectedSection) pageScroll.Offset = default;
         selectedSection = key; page.Content = pages[key];
         title.Text = key switch { "general" => "ОБЩЕЕ", "platform" => "ПЛАТФОРМА 1С", "lists" => "СПИСКИ БАЗ", "common" => "ОБЩИЕ СПИСКИ БАЗ", "versions" => "ВЕРСИИ ПЛАТФОРМЫ", "branches" => "НАСТРОЙКИ ПЛАТФОРМЫ", "import" => "ИМПОРТ ИЗ STARTMANAGER", "update" => "АВТООБНОВЛЕНИЕ",
-            "backup" => "СЦЕНАРИИ РЕЗЕРВИРОВАНИЯ", "backupOptions" => "ПАРАМЕТРЫ", _ => "ШРИФТЫ И ТЕМА" };
+            "backup" => "СЦЕНАРИИ РЕЗЕРВИРОВАНИЯ", "backupOptions" => "ПАРАМЕТРЫ", "proxy" => "ПРОКСИ", _ => "ШРИФТЫ И ТЕМА" };
         ToolTip.SetTip(title, title.Text);
     }
     private void BuildPages()
@@ -658,7 +763,7 @@ internal sealed class SettingsWindow : Window
                 Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics), MenuEntrySection())
             : Page(Group("Основные параметры", general), Group("Действия при запуске БазоНавигатора", startup),
                 Group("Прятать окно БазоНавигатора в трэй:", hide), Group("Отображать:", show), Group("Диагностика", diagnostics));
-        pages["update"] = UpdatePage();
+        pages["update"] = UpdatePage(); pages["proxy"] = ProxyPage();
         var platform = Panel(); platform.Children.Add(platformEditor);
         // The original's page «Исполняемые файлы»: «Пути поиска платформы», the column «Папка размещения платформы», add and remove.
         platformFolders = new ObservableCollection<string>(saved.PlatformFolders);
@@ -812,6 +917,7 @@ internal sealed class SettingsWindow : Window
         var keep = (int)kept;
         if (otherRepository.IsChecked == true && !GitHubReleaseSource.IsRepository(repository))
             throw new ArgumentException("Репозиторий обновлений: укажите владельца и имя, например owner/basenavigator.");
+        var proxy = ReadProxy();
         if (rule is null && executable != saved.Executable && executable.Length > 0 &&
             (!Path.IsPathFullyQualified(executable) || !await Task.Run(() => File.Exists(executable))))
             throw new ArgumentException("Укажите полный путь к существующему клиенту 1С.");
@@ -821,7 +927,7 @@ internal sealed class SettingsWindow : Window
             HideToTrayOnEscape = hideOnEscape.IsChecked == true,
             AutoStartMinimized = autoStartMinimize is null ? saved.AutoStartMinimized : autoStartMinimize.IsChecked == true,
             Monitor = SelectedMonitor(),
-            UpdateMode = UpdateModes[Math.Max(0, updateMode.SelectedIndex)], UpdateRepository = repository, KeepVersions = keep,
+            UpdateMode = UpdateModes[Math.Max(0, updateMode.SelectedIndex)], UpdateRepository = repository, KeepVersions = keep, UpdateProxy = proxy,
             PreventMultipleInstances = singleInstance.IsChecked == true, HideStarterButton = starterButton.IsChecked != true,
             MainVersion = mainVersion.SelectedIndex > 0 ? PlatformBranches.Shown[mainVersion.SelectedIndex - 1] : "",
             BasesFolder = ReadBasesFolder(), Branches = ReadBranches(), BackupFolder = ReadBackupFolder(),
@@ -893,6 +999,9 @@ internal sealed class SettingsWindow : Window
             hideOnClose.IsChecked, hideOnMinimize.IsChecked, hideOnEscape.IsChecked,
             autoStart?.IsChecked, autoStartMinimize?.IsChecked, monitorChoice.SelectedIndex,
             updateMode.SelectedIndex, otherRepository.IsChecked, updateRepository.Text, keepVersions.Value, platformFolders,
+            proxyNone.IsChecked, proxyManual.IsChecked, proxyServer.Text, proxyPort.Text, proxyUser.Text,
+            // Only a password that differs from the saved one is a change: the saved one appears after the page.
+            (proxyPassword.Text ?? "") == savedProxyPassword ? null : proxyPassword.Text ?? "",
             useCommonLists.IsChecked, skipReadOnlyCommonLists.IsChecked, starterButton.IsChecked, mainVersion.SelectedIndex, basesFolder.Text,
             BranchesToken(), backupFolder.Text, importBackup.IsChecked });
     }
@@ -905,16 +1014,21 @@ internal sealed class SettingsWindow : Window
             if (!string.IsNullOrWhiteSpace(importFile.Text) && preview is null)
                 throw new InvalidOperationException("Сначала выполните предпросмотр импорта или очистите поле источника импорта.");
             message.Text = "Подготовка настроек…";
+            await proxyPasswordRead;
+            if (closed) return;
             var draft = await Draft();
             if (closed) return;
+            var typedPassword = proxyPassword.Text ?? "";
+            var passwordChanged = typedPassword != savedProxyPassword || !SameProxy();
             saving = true; message.Text = "Сохранение настроек…";
             var result = await save(draft.Library, draft.Source, preview);
+            var proxyWarning = passwordChanged ? await SaveProxyPassword(result.Library.UpdateProxy, settingsPath, typedPassword) : null;
             saving = false;
             if (closed) return;
             var imported = preview is not null;
             saved = result.Library;
             // The profile is saved first; a refusal of the system entry is reported without losing the other settings.
-            var autostartWarning = ApplyAutostart();
+            var autostartWarning = string.Join(" ", new[] { ApplyAutostart(), proxyWarning }.OfType<string>()) is { Length: > 0 } warnings ? warnings : null;
             PlatformCatalog.UseFolders(saved);
             AppLog.Configure(saved); AppLog.Info("settings.saved");
             ApplyFont(UiTypography.From(saved.Appearance));
@@ -1122,7 +1236,7 @@ internal sealed class SettingsWindow : Window
                     local.Sources.TryGetValue(ActivityStore.Source(settingsPath, ""), out var previous);
                     // The folders of the groups go with the local list too: the import adds the original's ones only to groups without their own.
                     local = local with { ListPath = "", Bases = previous is null ? [] : [.. previous.Bases], Groups = previous is null ? [] : [.. previous.Groups],
-                        GroupFolders = previous is null ? [] : [.. previous.GroupFolders] };
+                        GroupFolders = previous is null ? [] : [.. previous.GroupFolders], GroupColors = previous is null ? [] : [.. previous.GroupColors] };
                 }
                 var file = importFile.Text?.Trim() ?? ""; var folder = importFolder.Text?.Trim();
                 var clients = importClients.IsChecked == true; var favorites = importFavorites.IsChecked == true; var style = importAppearance.IsChecked == true;

@@ -167,6 +167,31 @@ public sealed partial class MainWindow
         // The items of the table of commands: the same caption, key and availability as the toolbar and the keys.
         MenuItem Command(MainCommand command, string icon, System.Action action, string? caption = null) =>
             CommandItem(command, state, action, icon, caption, SelectTarget);
+        // «Назначить цвет»: the submenu of a base or a group with the colours of the original and «<Стандартный>».
+        MenuItem ColourMenu(int current, System.Action<int> assign, bool enabled)
+        {
+            MenuItem Colour(int value, string label, string? color)
+            {
+                var item = new MenuItem
+                {
+                    Header = MenuHeader(label), Icon = Swatch(color), Classes = { "scaled" },
+                    ToggleType = MenuItemToggleType.Radio, GroupName = "base-category", IsChecked = current == value,
+                    IsEnabled = enabled
+                };
+                AutomationProperties.SetName(item, label);
+                item.Click += (_, _) => { if (SelectTarget()) assign(value); };
+                return item;
+            }
+            var colours = new List<Control>();
+            for (var value = 1; value <= BaseCategory.Max; value++)
+                colours.Add(Colour(value, BaseCategory.Name(value)!, BaseCategory.Color(value)));
+            colours.Add(new Separator());
+            colours.Add(Colour(0, "<Стандартный>", null));
+            var menu = new MenuItem { Header = MenuHeader("Назначить цвет"), Icon = Palette(), Classes = { "scaled" },
+                IsEnabled = enabled, ItemsSource = colours };
+            AutomationProperties.SetName(menu, "Назначить цвет");
+            return menu;
+        }
         // «Назначить цвет»: a sample of the colour in place of the icons of the menu; «Стандартный» is an empty frame.
         static Control Swatch(string? color) => new Border
         {
@@ -220,6 +245,8 @@ public sealed partial class MainWindow
             if (group)
             {
                 items.Add(Command(MainCommand.Rename, "rename", () => EditEntryLabel(false)));
+                var groupPath = target!.Group;
+                items.Add(ColourMenu(Groups.Color(library, groupPath), value => AssignGroupColor(groupPath, value), ready && own));
                 // The original's «Открыть каталог инф. базы» works for a group too: the folder of its properties.
                 items.Add(Command(MainCommand.OpenFolder, "folder", OpenSelectedBaseFolder));
                 items.Add(new Separator());
@@ -233,27 +260,8 @@ public sealed partial class MainWindow
                 // As in the original: clearing the temporary files and the 1C folders of this base.
                 items.Add(Command(MainCommand.ClearCache, "clear", () => Avalonia.Threading.Dispatcher.UIThread.Post(ClearBaseCache)));
                 // The original's «Назначить цвет» (ItemSetColorCategory) comes before «Открыть каталог» and «Копировать»:
-                // a submenu with the colour names of the original. A common list's base has no local settings here, so it is disabled.
-                MenuItem Colour(int value, string label, string? color)
-                {
-                    var item = new MenuItem
-                    {
-                        Header = MenuHeader(label), Icon = Swatch(color), Classes = { "scaled" },
-                        ToggleType = MenuItemToggleType.Radio, GroupName = "base-category", IsChecked = entry.Category == value,
-                        IsEnabled = ready && own
-                    };
-                    AutomationProperties.SetName(item, label);
-                    item.Click += (_, _) => { if (SelectTarget()) AssignCategory(value); };
-                    return item;
-                }
-                var colours = new List<Control>();
-                for (var value = 1; value <= BaseCategory.Max; value++)
-                    colours.Add(Colour(value, BaseCategory.Name(value)!, BaseCategory.Color(value)));
-                colours.Add(new Separator());
-                colours.Add(Colour(0, "<Стандартный>", null));
-                var category = new MenuItem { Header = MenuHeader("Назначить цвет"), Icon = Palette(), Classes = { "scaled" },
-                    IsEnabled = ready && own, ItemsSource = colours };
-                AutomationProperties.SetName(category, "Назначить цвет"); items.Add(category);
+                // a common list's base has no local settings here, so the submenu is disabled.
+                items.Add(ColourMenu(entry.Category, AssignCategory, ready && own));
                 var folders = new MenuItem { Header = MenuHeader("Открыть каталог"), Icon = UiIcons.Create("folder", typography.IconSize), Classes = { "scaled" } };
                 AutomationProperties.SetName(folders, "Открыть каталог");
                 folders.ItemsSource = new[]

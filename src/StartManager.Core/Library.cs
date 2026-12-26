@@ -197,6 +197,8 @@ public sealed record Library
     /// <summary>«Хранить прежних версий»: how many earlier versions the archive of the program keeps (1–10). A profile of an
     /// older build has no such field and gets the default.</summary>
     public int KeepVersions { get; init; } = Updater.DefaultKeep;
+    /// <summary>The proxy of the program's own updates (issue #8); its password is in the vault.</summary>
+    public UpdateProxySettings UpdateProxy { get; init; } = new();
     public PlatformRule? PlatformRule { get; init; }
     public int Version { get; init; } = 1;
     public string Executable { get; init; } = "";
@@ -224,6 +226,8 @@ public sealed record Library
     /// <summary>«Каталог» of the groups (the original's Directory of a group in v8config.smc): a local setting of this profile, kept
     /// by the list it belongs to; the list file itself has no place for it.</summary>
     public List<GroupFolder> GroupFolders { get; init; } = [];
+    /// <summary>«Назначить цвет» of a group: a local setting of the profile, kept by its list, never written into the .v8i.</summary>
+    public List<GroupColor> GroupColors { get; init; } = [];
     public string ListPath { get; init; } = "";
     public Dictionary<string, SourceSettings> Sources { get; init; } = [];
     public AppearanceSettings Appearance { get; init; } = new();
@@ -241,6 +245,7 @@ public sealed record SourceSettings
     public List<BaseEntry> Bases { get; init; } = [];
     public List<string> Groups { get; init; } = [];
     public List<GroupFolder> GroupFolders { get; init; } = [];
+    public List<GroupColor> GroupColors { get; init; } = [];
 }
 
 /// <summary>The folder associated with a group (its full path in the tree): opened by «Открыть каталог» and proposed for a new
@@ -251,6 +256,17 @@ public sealed record GroupFolder
     public string Folder { get; init; } = "";
     /// <summary>The ID of the group's record in the .v8i, as the original keys it: the folder follows a group renamed by another
     /// program and is not given to another group made later with the same name. Empty for a group without its own record.</summary>
+    public Guid? Id { get; init; }
+    [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
+}
+
+/// <summary>«Назначить цвет» of a group: 1–7 is a colour of the palette of <see cref="BaseCategory"/>, 0 removes the record.
+/// Local, like the folder of a group: kept by the list in the profile, never written into the .v8i.</summary>
+public sealed record GroupColor
+{
+    public string Group { get; init; } = "";
+    public int Category { get; init; }
+    /// <summary>The ID of the group's record in the .v8i, so the colour follows an external rename of the group.</summary>
     public Guid? Id { get; init; }
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; init; }
 }
@@ -408,7 +424,7 @@ public static class LibrarySources
         var key = Key(library, settingsPath);
         sources.TryGetValue(key, out var previous);
         sources[key] = (previous ?? new SourceSettings()) with
-        { Bases = [.. library.Bases], Groups = [.. library.Groups], GroupFolders = [.. library.GroupFolders] };
+        { Bases = [.. library.Bases], Groups = [.. library.Groups], GroupFolders = [.. library.GroupFolders], GroupColors = [.. library.GroupColors] };
         return library with { Sources = sources };
     }
 
@@ -420,7 +436,7 @@ public static class LibrarySources
         if (saved is null && string.IsNullOrEmpty(listPath))
             throw new InvalidOperationException("Сохранённый локальный список не найден. Выберите нужный список и создайте ярлык заново.");
         return library with { ListPath = listPath, Bases = saved is null ? [] : [.. saved.Bases], Groups = saved is null ? [] : [.. saved.Groups],
-            GroupFolders = saved is null ? [] : [.. saved.GroupFolders] };
+            GroupFolders = saved is null ? [] : [.. saved.GroupFolders], GroupColors = saved is null ? [] : [.. saved.GroupColors] };
     }
 }
 
@@ -504,6 +520,8 @@ public sealed class LibraryStore(string path)
             library.UpdateRepository.Length > 0 && !GitHubReleaseSource.IsRepository(library.UpdateRepository) ||
             library.KeepVersions is < 1 or > Updater.MaxKeep)
             throw new InvalidDataException("Неизвестные настройки автообновления.");
+        if (library.UpdateProxy is null) throw new InvalidDataException("Повреждены настройки прокси для обновлений.");
+        library.UpdateProxy.Validate();
         if (!Enum.IsDefined(library.AfterLaunch) || !Enum.IsDefined(library.DoubleClick))
             throw new InvalidDataException("Неизвестное действие в общих настройках.");
         if (library.Monitor is { } monitor &&
@@ -520,6 +538,7 @@ public sealed class LibraryStore(string path)
             library.Branches is null || library.Branches.Any(x => x is null)) throw new InvalidDataException("Повреждён файл настроек.");
         if (library.GroupFolders is null || library.GroupFolders.Any(x => x is null || x.Group is null || x.Folder is null))
             throw new InvalidDataException("Повреждены каталоги групп.");
+        ValidateGroupColors(library.GroupColors);
         if (library.MainVersion.Length > 0 && !PlatformBranches.IsBranch(library.MainVersion)) throw new InvalidDataException("Неизвестная основная версия платформы.");
         if (library.BackupFolder.Any(char.IsControl)) throw new InvalidDataException("Каталог резервных копий по умолчанию содержит недопустимые символы.");
         foreach (var branch in library.Branches) branch.Validate();
@@ -527,7 +546,7 @@ public sealed class LibraryStore(string path)
         foreach (var (key, source) in library.Sources)
         {
             if (string.IsNullOrWhiteSpace(key) || source is null) throw new InvalidDataException("Повреждены настройки источников.");
-            Validate(new Library { Bases = source.Bases, Groups = source.Groups, GroupFolders = source.GroupFolders });
+            Validate(new Library { Bases = source.Bases, Groups = source.Groups, GroupFolders = source.GroupFolders, GroupColors = source.GroupColors });
         }
         if (library.Groups.Any(x => string.IsNullOrWhiteSpace(x) || x != Groups.Normalize(x)) || library.Groups.Distinct(StringComparer.OrdinalIgnoreCase).Count() != library.Groups.Count)
             throw new InvalidDataException("Повреждён список групп.");
@@ -535,6 +554,16 @@ public sealed class LibraryStore(string path)
         foreach (var entry in library.Bases) entry.Validate();
         if (library.Bases.Select(x => x.Id).Distinct().Count() != library.Bases.Count)
             throw new InvalidDataException("Повторяющиеся идентификаторы баз.");
+    }
+
+    private static void ValidateGroupColors(List<GroupColor>? colors)
+    {
+        if (colors is null || colors.Any(x => x is null || x.Group is null)) throw new InvalidDataException("Повреждены цвета групп.");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var color in colors)
+            if (color.Group.Length == 0 || color.Group.Any(char.IsControl) || color.Group != Groups.Normalize(color.Group) ||
+                color.Category is < 0 or > BaseCategory.Max || !seen.Add(color.Group))
+                throw new InvalidDataException("Повреждены цвета групп.");
     }
 
     public void Save(Library library)

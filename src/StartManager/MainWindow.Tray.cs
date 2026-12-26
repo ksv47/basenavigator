@@ -342,6 +342,7 @@ public sealed partial class MainWindow
         // button, minimizing and Escape stops working, and the next end of a write closes the program by surprise (audit GLM-03).
         if (closed || resolvingProfile || writing || cacheBusy) return;
         exitRequested = false; exiting = false;
+        ForgetRestart();
         AppLog.Info("program.exit.refused");
         status.Text = "Окно не закрыто: завершите работу открытых окон программы и повторите «Выход».";
         if (!IsVisible) ShowFromTray();

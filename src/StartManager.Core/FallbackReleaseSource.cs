@@ -35,7 +35,8 @@ public sealed class FallbackReleaseSource(IReleaseSource primary, IReleaseSource
 
     /// <summary>The combined failure; a gh that is not installed is not a reason of its own, only what a private repository needs.</summary>
     private static InvalidOperationException Both(string what, Exception first, Exception second) =>
-        new($"{what} по HTTPS: {first.Message.TrimEnd('.')}. " + (GitHubReleaseSource.IsMissing(second)
+        // A proxy that refuses is the whole reason, whatever gh said: its login has nothing to do with it (issue #8).
+        first is ProxyAuthenticationException ? new($"{what}: {first.Message}", new AggregateException(first, second)) : new($"{what} по HTTPS: {first.Message.TrimEnd('.')}. " + (GitHubReleaseSource.IsMissing(second)
             ? "Для закрытого репозитория нужна программа GitHub CLI (gh) с выполненным входом «gh auth login»."
             : $"Через GitHub CLI (gh) тоже не удалось: {second.Message.TrimEnd('.')}."), new AggregateException(first, second));
 }

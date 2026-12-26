@@ -35,16 +35,16 @@ public static class SnapshotBranches
 /// <summary>The bases of a local list as the profile keeps them: the client, the version rule and unknown fields that the .v8i
 /// text cannot carry. Stored next to ibases.v8i in a snapshot of a local list.
 /// The folders of the groups are there too; a snapshot made before 13.10.2026 has none (null).</summary>
-public sealed record LocalListState(List<BaseEntry> Bases, List<string> Groups, List<GroupFolder>? GroupFolders = null)
+public sealed record LocalListState(List<BaseEntry> Bases, List<string> Groups, List<GroupFolder>? GroupFolders = null, List<GroupColor>? GroupColors = null)
 {
     private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
-    public static byte[] Write(Library library) => JsonSerializer.SerializeToUtf8Bytes(new LocalListState([.. library.Bases], [.. library.Groups], [.. library.GroupFolders]), Options);
+    public static byte[] Write(Library library) => JsonSerializer.SerializeToUtf8Bytes(new LocalListState([.. library.Bases], [.. library.Groups], [.. library.GroupFolders], [.. library.GroupColors]), Options);
     public static LocalListState Read(byte[] data)
     {
         try
         {
             var state = JsonSerializer.Deserialize<LocalListState>(data, Options) ?? throw new InvalidDataException("Пустое состояние списка.");
-            LibraryStore.Validate(new Library { Bases = state.Bases ?? [], Groups = state.Groups ?? [], GroupFolders = state.GroupFolders ?? [] });
+            LibraryStore.Validate(new Library { Bases = state.Bases ?? [], Groups = state.Groups ?? [], GroupFolders = state.GroupFolders ?? [], GroupColors = state.GroupColors ?? [] });
             return state;
         }
         catch (JsonException ex) { throw new InvalidDataException("Состояние локального списка в снимке повреждено.", ex); }

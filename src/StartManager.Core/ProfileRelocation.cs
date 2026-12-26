@@ -113,7 +113,8 @@ public sealed class ProfileRelocation
             var target = Key(key);
             // A key that already exists at the new place is newer; the moved copy never overwrites it.
             if (sources.ContainsKey(target) && target != key) continue;
-            sources[target] = value with { Bases = [.. value.Bases.Select(Entry)], GroupFolders = [.. value.GroupFolders.Select(Folder)] };
+            sources[target] = value with { Bases = [.. value.Bases.Select(Entry)], GroupFolders = [.. value.GroupFolders.Select(Folder)],
+                GroupColors = [.. value.GroupColors] };
         }
         return library with
         {
@@ -123,7 +124,8 @@ public sealed class ProfileRelocation
             // The same for the client of a branch and the folder of new bases.
             Branches = [.. library.Branches.Select(x => x with { Executable = Relocate(x.Executable) })], BasesFolder = Relocate(library.BasesFolder),
             BackupFolder = Relocate(library.BackupFolder),
-            Bases = [.. library.Bases.Select(Entry)], GroupFolders = [.. library.GroupFolders.Select(Folder)], Sources = sources, Moved = this
+            Bases = [.. library.Bases.Select(Entry)], GroupFolders = [.. library.GroupFolders.Select(Folder)],
+            GroupColors = [.. library.GroupColors], Sources = sources, Moved = this
         };
     }
 

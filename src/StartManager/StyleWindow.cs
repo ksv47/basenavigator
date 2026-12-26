@@ -25,6 +25,8 @@ internal sealed class AppearanceEditor : UserControl
     private readonly CheckBox groupsOnTop = new() { Content = new TextBlock { Text = "Отображать группы сверху", TextWrapping = TextWrapping.Wrap } };
     // The original's «Сортировка списка» → «Сортировать по наименованию» (chkSortByAlfa); off keeps the manual order.
     private readonly CheckBox sortByName = new() { Content = new TextBlock { Text = "Сортировать по наименованию", TextWrapping = TextWrapping.Wrap } };
+    // Our addition: all groups are closed at a start; the sections and the keys F11/F12 keep working as before.
+    private readonly CheckBox collapseGroupsOnStart = new() { Content = new TextBlock { Text = "Сворачивать все группы при запуске", TextWrapping = TextWrapping.Wrap } };
     // «Выделение цветом в списке информационных баз» (smFormOptions, page Tab4): the master switch, the colours of
     // «Избранное» and of the platform families, and the format of missing bases. Rows are keyed by «favorite», «8.5»…
     // «8.1» and «missing».
@@ -82,9 +84,12 @@ internal sealed class AppearanceEditor : UserControl
         sorting.Children.Add(sortByName);
         ToolTip.SetTip(groupsOnTop, "При сортировке по наименованию");
         sorting.Children.Add(groupsOnTop);
+        ToolTip.SetTip(collapseGroupsOnStart, "Все группы при открытии списка будут свёрнуты; разделы «Избранное», «Информационные базы» и «Отсутствующие конфигурации» остаются открытыми. F11 и F12 и кнопки панели продолжают работать.");
+        sorting.Children.Add(collapseGroupsOnStart);
         AutomationProperties.SetName(intensity, "Интенсивность выделения");
         AutomationProperties.SetName(tooltips, "Отображать всплывающие подсказки"); AutomationProperties.SetName(groupsOnTop, "Отображать группы сверху");
         AutomationProperties.SetName(sortByName, "Сортировать по наименованию");
+        AutomationProperties.SetName(collapseGroupsOnStart, "Сворачивать все группы при запуске");
         AutomationProperties.SetName(theme, "Тема оформления");
         AutomationProperties.SetName(rowHeight, "Минимальная высота строки");
         // «Выделение цветом в списке информационных баз»: the master switch first, as in the original's page.
@@ -121,6 +126,7 @@ internal sealed class AppearanceEditor : UserControl
         intensity.ValueChanged += (_, _) => RefreshPreview();
         tooltips.IsCheckedChanged += (_, _) => RefreshPreview(); groupsOnTop.IsCheckedChanged += (_, _) => RefreshPreview();
         sortByName.IsCheckedChanged += (_, _) => RefreshPreview();
+        collapseGroupsOnStart.IsCheckedChanged += (_, _) => RefreshPreview();
         rowHeight.PropertyChanged += (_, e) => { if (e.Property == NumericUpDown.TextProperty) RefreshPreview(); };
         Load(settings);
     }
@@ -218,7 +224,7 @@ internal sealed class AppearanceEditor : UserControl
         {
             theme.SelectedIndex = (int)settings.Theme; rowHeight.Value = (decimal)settings.MinimumRowHeight;
             intensity.Value = settings.SelectionIntensity; tooltips.IsChecked = settings.ListTooltips; groupsOnTop.IsChecked = settings.GroupsOnTop;
-            sortByName.IsChecked = settings.SortByName;
+            sortByName.IsChecked = settings.SortByName; collapseGroupsOnStart.IsChecked = settings.CollapseGroupsOnStart;
             rowHeight.Text = rowHeight.Value.Value.ToString("G", rowHeight.NumberFormat);
             foreach (var (key, preference) in new[] { ("list", settings.List), ("ui", settings.Interface), ("headers", settings.Headers), ("dialogs", settings.Dialogs) })
             {
@@ -264,7 +270,7 @@ internal sealed class AppearanceEditor : UserControl
             a.MissingBaseItalic == b.MissingBaseItalic && a.MissingBaseStrike == b.MissingBaseStrike;
         return !resetRequested && next.Theme == original.Theme && next.MinimumRowHeight == original.MinimumRowHeight &&
             next.SelectionIntensity == original.SelectionIntensity && next.ListTooltips == original.ListTooltips && next.GroupsOnTop == original.GroupsOnTop &&
-            next.SortByName == original.SortByName && SameColors(next, original) &&
+            next.SortByName == original.SortByName && next.CollapseGroupsOnStart == original.CollapseGroupsOnStart && SameColors(next, original) &&
             Same(next.List, original.List) && Same(next.Interface, original.Interface) &&
             Same(next.Headers, original.Headers) && Same(next.Dialogs, original.Dialogs) ? original : next;
     }
@@ -283,7 +289,7 @@ internal sealed class AppearanceEditor : UserControl
             UnrecognizedSource = null, LoadWarning = null,
             Theme = (AppearanceTheme)theme.SelectedIndex, MinimumRowHeight = ReadNumber(rowHeight),
             SelectionIntensity = Math.Round(Math.Clamp(intensity.Value, 0, 255)), ListTooltips = tooltips.IsChecked == true, GroupsOnTop = groupsOnTop.IsChecked == true,
-            SortByName = sortByName.IsChecked == true,
+            SortByName = sortByName.IsChecked == true, CollapseGroupsOnStart = collapseGroupsOnStart.IsChecked == true,
             ListColorsEnabled = useListColors.IsChecked == true,
             FavoriteColorEnabled = colorFields["favorite"].Use!.IsChecked == true, FavoriteColor = colors.GetValueOrDefault("favorite", ""),
             Color85Enabled = colorFields["8.5"].Use!.IsChecked == true, Color85 = colors.GetValueOrDefault("8.5", ""),

@@ -189,12 +189,19 @@ public sealed partial class MainWindow : Window
                     // A close that was a hide stays a hide; an exit keeps its mark, so the second close cannot turn into hiding.
                     if (exitIntent) exiting = true;
                     Close();
+                    // An owned window refused this second close: the marks roll back as in TryExit, or the next exit is ignored.
+                    if (exitIntent && !closed && !resolvingProfile && !writing && !cacheBusy)
+                    {
+                        exitRequested = false; exiting = false;
+                        ForgetRestart();
+                    }
                 }
                 else
                 {
                     // «Отмена» in the offer, or an offer that could not be shown: the window stays, «Выход» can be tried again.
                     AppLog.Info("program.exit.cancelled");
                     exitRequested = false; exiting = false;
+                    ForgetRestart();
                     if (!IsVisible) ShowFromTray();
                 }
                 return;
@@ -407,9 +414,12 @@ public sealed partial class MainWindow : Window
         {
             if (item is null) return new TextBlock();
             var entry = item.Entry;
+            // «Назначить цвет» of a group: the colour's sign stands next to the folder in the expander button, so the row
+            // reserves its 15 px only when a group has a colour; the name and the right panel keep their places.
+            var groupColor = entry is null && item.Section == LibrarySection.None ? UiColors.CategoryBrush(Groups.Color(library, item.Group)) : null;
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions(ColumnLayout()), Height = typography.RowHeight };
             row.Width = header.Width;
-            var nameGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("36,*"), Margin = new Thickness(5 + item.Depth * 14, 0, 4, 0), ColumnSpacing = 6 };
+            var nameGrid = new Grid { ColumnDefinitions = new ColumnDefinitions(groupColor is null ? "36,*" : "51,*"), Margin = new Thickness(5 + item.Depth * 14, 0, 4, 0), ColumnSpacing = 6 };
             if (item.Orphan is { } orphan) return OrphanRow(row, nameGrid, item, orphan);
             if (entry is null)
             {
@@ -425,9 +435,12 @@ public sealed partial class MainWindow : Window
                     icons.Children.Add(item.Section == LibrarySection.None
                         ? UiIcons.Create(closed ? "tree-plus" : "tree-minus")
                         : new Viewbox { Width = 8, Height = 12, Child = UiIcons.Create(closed ? "chevron-right" : "chevron-down") });
-                    icons.Children.Add(item.Section == LibrarySection.None ? UiIcons.Create("folder") : glyph); glyph = icons;
+                    icons.Children.Add(item.Section == LibrarySection.None ? UiIcons.Create("folder") : glyph);
+                    if (groupColor is not null)
+                        icons.Children.Add(new Border { Width = 13, Height = 8, CornerRadius = new CornerRadius(1), Background = groupColor, VerticalAlignment = VerticalAlignment.Center });
+                    glyph = icons;
                 }
-                var toggle = new Button { Content = glyph, Width = 36, Height = 20, MinHeight = 0, Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+                var toggle = new Button { Content = glyph, Width = groupColor is null ? 36 : 51, Height = 20, MinHeight = 0, Padding = new Thickness(0), Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
                 AutomationProperties.SetName(toggle, "Свернуть/развернуть " + item.Name);
                 toggle.Click += (_, _) => ToggleRow(item);
                 nameGrid.Children.Add(toggle);
@@ -1192,7 +1205,7 @@ public sealed partial class MainWindow : Window
             var zoomSize = zoomChanged ? library.Appearance.List.Size : (double?)null;
             library = loaded;
             if (zoomSize is { } size) library = library with { Appearance = library.Appearance with { List = library.Appearance.List with { Size = size } } };
-            if (!initialListLoaded) _ = CheckUpdatesAsync(library.UpdateMode, library.UpdateRepository, library.KeepVersions);
+            if (!initialListLoaded) _ = CheckUpdatesAsync(library.UpdateMode, library.UpdateRepository, library.KeepVersions, library.UpdateProxy);
             initialListLoaded = true;
             savedDefaultList = defaultList;
             AppLog.Configure(library);
@@ -1204,7 +1217,12 @@ public sealed partial class MainWindow : Window
             executable.Text = library.Executable;
             loadFailed = false;
             RebuildInterface(); Refresh(); NoteTrayUnavailable(); status.Text = SourceDescription();
-            if (await LoadActivity() && !viewRestored) RestoreView();
+            var activityLoaded = await LoadActivity();
+            if (!viewRestored)
+            {
+                if (activityLoaded) RestoreView();
+                else if (library.Appearance.CollapseGroupsOnStart) CollapseGroupsForStart();
+            }
         }
         catch (Exception ex)
         {
@@ -1969,23 +1987,7 @@ internal sealed class BaseDialog : Window
         // Digits only, five at most (decision of the user 12.11.2026): what is typed or pasted passes LaunchAuthentication.PortInput;
         // the port of the list is shown and saved as it is, and the range is checked by «Сохранить». No MaxLength: it is not needed
         // with the filter and would not have to touch a longer value of the list.
-        proxyPort.AddHandler(InputElement.TextInputEvent, (_, e) =>
-        {
-            var kept = LaunchAuthentication.PortInput(proxyPort.Text, proxyPort.SelectionStart, proxyPort.SelectionEnd, e.Text);
-            if (kept.Length == 0) e.Handled = true; else e.Text = kept;
-        }, RoutingStrategies.Tunnel);
-        // Ctrl+V, Shift+Insert and the menu's «Вставить» (TextBox.Paste) inserted the clipboard as it is: it goes through the same
-        // filter as typing, as one input (one undo step, the selection replaced).
-        proxyPort.PastingFromClipboard += async (_, e) =>
-        {
-            e.Handled = true;
-            try
-            {
-                if (GetTopLevel(proxyPort)?.Clipboard is not { } clipboard || await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(clipboard) is not { Length: > 0 } text) return;
-                proxyPort.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Source = proxyPort, Text = text });
-            }
-            catch (Exception ex) { AppLog.Warning("proxy.port.paste.failed", ex); }
-        };
+        DialogLayout.PortInput(proxyPort);
         var proxyUser = ProxyText(entry?.ProxyUser ?? "", "Пользователь прокси-сервера");
         // Filled once the proxy password exists (with the other passwords, below); a panel, as the authentication's, so the columns get
         // the page's width (in a ContentControl they were measured without it and not drawn, Grok audit 12.11, P1).
@@ -2119,10 +2121,45 @@ internal sealed class BaseDialog : Window
             DialogLayout.Columns([DialogLayout.Field("Пользователь:", Short(user))], [DialogLayout.Field("Пароль:", password)], Math.Round(type.DialogSize * 16));
         var (enterpriseLogin, enterpriseFields) = Switch("Параметры аутентификации для режима «1С:Предприятие»", authentication.EnterpriseLogin);
         var enterpriseUser = Text(authentication.EnterpriseUser, "Пользователь 1С:Предприятия");
-        enterpriseFields.Children.Add(UserAndPassword(enterpriseUser, Secret(PasswordRole.Enterprise, "Пароль 1С:Предприятия")));
+        var enterprisePassword = Secret(PasswordRole.Enterprise, "Пароль 1С:Предприятия");
+        enterpriseFields.Children.Add(UserAndPassword(enterpriseUser, enterprisePassword));
         var (designerLogin, designerFields) = Switch("Параметры аутентификации для режима «Конфигуратор»", authentication.DesignerLogin);
         var designerUser = Text(authentication.DesignerUser, "Пользователь конфигуратора");
-        designerFields.Children.Add(UserAndPassword(designerUser, Secret(PasswordRole.Designer, "Пароль конфигуратора")));
+        var designerPassword = Secret(PasswordRole.Designer, "Пароль конфигуратора");
+        designerFields.Children.Add(UserAndPassword(designerUser, designerPassword));
+        // While the configurator fields were not changed by hand, the enterprise ones fill them and switch the mode on.
+        var syncingAuthentication = false;
+        var designerUserManual = authentication.DesignerUser.Length > 0;
+        var designerPasswordManual = savedPasswords.GetValueOrDefault(PasswordRole.Designer, "") is { Length: > 0 };
+        var designerLoginManual = false;
+        string? autoDesignerUser = designerUserManual ? null : "";
+        string? autoDesignerPassword = designerPasswordManual ? null : "";
+        void FillDesigner(TextBox source, TextBox target, ref bool manual, ref string? auto)
+        {
+            var wanted = source.Text ?? "";
+            syncingAuthentication = true;
+            try
+            {
+                if (!manual)
+                {
+                    var current = target.Text ?? "";
+                    if (current.Length > 0 && current != auto) { manual = true; auto = null; }
+                    else { target.Text = wanted; auto = wanted; }
+                }
+                // The untouched checkbox follows the enterprise input even when the field itself is protected.
+                if (wanted.Length > 0 && !designerLoginManual) designerLogin.IsChecked = true;
+            }
+            finally { syncingAuthentication = false; }
+        }
+        // TextChanged of Avalonia is posted to the dispatcher after the assignment: the initial values would look like user
+        // edits on the next turn. PropertyChanged of the text property runs in place, as the input does.
+        void OnAuthenticationText(TextBox box, Action changed) =>
+            box.PropertyChanged += (_, e) => { if (e.Property == TextBox.TextProperty) changed(); };
+        OnAuthenticationText(designerUser, () => { if (syncingAuthentication) return; designerUserManual = true; autoDesignerUser = null; });
+        OnAuthenticationText(designerPassword, () => { if (syncingAuthentication) return; designerPasswordManual = true; autoDesignerPassword = null; });
+        designerLogin.IsCheckedChanged += (_, _) => { if (!syncingAuthentication) designerLoginManual = true; };
+        OnAuthenticationText(enterpriseUser, () => FillDesigner(enterpriseUser, designerUser, ref designerUserManual, ref autoDesignerUser));
+        OnAuthenticationText(enterprisePassword, () => FillDesigner(enterprisePassword, designerPassword, ref designerPasswordManual, ref autoDesignerPassword));
         var osAuthentication = new CheckBox { Content = DialogLayout.Label("Использовать аутентификацию ОС"), IsChecked = authentication.OsAuthentication };
         AutomationProperties.SetName(osAuthentication, "Использовать аутентификацию ОС");
         var credentials = new StackPanel { Spacing = 8 };

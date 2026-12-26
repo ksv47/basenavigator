@@ -151,4 +151,41 @@ public sealed class AppearanceTests : IDisposable
         Assert.False(saved.GetProperty("List").TryGetProperty("size", out _));
         Assert.Equal(600, saved.GetProperty("List").GetProperty("futureWeight").GetInt32());
     }
+
+    [Fact]
+    public void CollapseGroupsOnStartDefaultsOffRoundTripsAndResetsWithUnknownFields()
+    {
+        Assert.False(new AppearanceSettings().CollapseGroupsOnStart);
+        File.WriteAllText(Settings, """{"appearance":{"collapseGroupsOnStart":true,"Future":{"x":1}}}""");
+        var store = new LibraryStore(Settings); var loaded = store.Load();
+        Assert.True(loaded.Appearance.CollapseGroupsOnStart);
+        Assert.Null(loaded.Appearance.LoadWarning);
+        store.Save(loaded with { Appearance = loaded.Appearance with { List = loaded.Appearance.List with { Size = 15 } } });
+        using (var json = JsonDocument.Parse(File.ReadAllText(Settings)))
+        {
+            var appearance = json.RootElement.GetProperty("Appearance");
+            Assert.True(appearance.GetProperty("CollapseGroupsOnStart").GetBoolean());
+            Assert.False(appearance.TryGetProperty("collapseGroupsOnStart", out _));
+            Assert.Equal(1, appearance.GetProperty("Future").GetProperty("x").GetInt32());
+        }
+        var reopened = store.Load();
+        Assert.True(reopened.Appearance.CollapseGroupsOnStart);
+        store.Save(reopened with { Appearance = reopened.Appearance.Reset() });
+        var reset = store.Load();
+        Assert.False(reset.Appearance.CollapseGroupsOnStart);
+        Assert.Equal(1, reset.Appearance.Extra!["Future"].GetProperty("x").GetInt32());
+        Assert.Equal(AppearanceSettings.DefaultListSize, reset.Appearance.List.Size);
+    }
+
+    [Theory]
+    [InlineData("""{"CollapseGroupsOnStart":"yes"}""")]
+    [InlineData("""{"CollapseGroupsOnStart":1}""")]
+    [InlineData("""{"CollapseGroupsOnStart":null}""")]
+    public void WrongCollapseGroupsOnStartFallsBackOffAndKeepsTheOriginalText(string json)
+    {
+        var read = JsonSerializer.Deserialize<AppearanceSettings>(json)!;
+        Assert.False(read.CollapseGroupsOnStart);
+        Assert.NotNull(read.LoadWarning);
+        Assert.Equal(JsonDocument.Parse(json).RootElement.GetRawText(), JsonSerializer.Serialize(read));
+    }
 }

@@ -48,14 +48,59 @@ public sealed partial class MainWindow
     {
         viewRestored = true;
         columns = activity.Columns; BuildHeader(); listHeader.Width = MinimumListWidth();
-        if (activity.Views.FirstOrDefault(x => x.Source == ActivitySource) is not { } view) return;
+        RestoreSavedView();
+    }
+
+    // Applies the saved view of this list to the open rows: with the setting every group is collapsed and the sections
+    // stay open (the selection moves to a top-level group); otherwise the saved groups, sections and selection come back.
+    private void RestoreSavedView()
+    {
+        if (activity.Views.FirstOrDefault(x => x.Source == ActivitySource) is not { } view)
+        {
+            collapsed.Clear(); collapsedSections.Clear();
+            if (library.Appearance.CollapseGroupsOnStart) CollapseGroupsForStart();
+            return;
+        }
         collapsed.Clear(); collapsed.UnionWith(view.Collapsed);
         collapsedSections.Clear();
         foreach (var name in view.CollapsedSections)
             if (Enum.TryParse<LibrarySection>(name, out var section) && section != LibrarySection.None) collapsedSections.Add(section);
+        if (library.Appearance.CollapseGroupsOnStart)
+        {
+            CollapseGroupsForStart(view.Selected);
+            return;
+        }
         RevealSelected(view.Selected);
         BuildRows(view.Selected);
         if (bases.SelectedItem is { } selected) bases.ScrollIntoView(selected);
+    }
+
+    // «Сворачивать все группы при запуске»: all groups are closed and the sections stay open; the selection of a base or a
+    // nested group inside a group goes to its top-level group, as «Свернуть все» does. Without a key the current row gives it,
+    // as BuildRows does.
+    private void CollapseGroupsForStart(string? selected = null)
+    {
+        collapsed.Clear();
+        collapsed.UnionWith(Groups.All(library));
+        collapsedSections.Clear();
+        selected ??= (bases.SelectedItem as LibraryRow)?.Key;
+        BuildRows(TopLevelKey(selected));
+        if (bases.SelectedItem is { } chosen) bases.ScrollIntoView(chosen);
+    }
+
+    // The key of the row that stays visible when every group is closed: a base or a nested group in a group is represented by
+    // the top-level group; sections, favorites and root rows keep their keys.
+    private string? TopLevelKey(string? key)
+    {
+        if (key is null) return null;
+        var group = key.StartsWith("group:", StringComparison.Ordinal) ? key["group:".Length..] : null;
+        if (group is null && Guid.TryParse(key, out var id) && ShownBases().FirstOrDefault(x => x.Id == id) is { Group.Length: > 0 } entry)
+            group = entry.Group;
+        if (string.IsNullOrEmpty(group)) return key;
+        // The top-level row carries the spelling chosen by Groups.All for the whole tree, as the row Group of «Свернуть все»;
+        // a base record may spell the first segment differently.
+        var root = Groups.All(library).FirstOrDefault(x => Groups.Parent(x).Length == 0 && Groups.Contains(x, group));
+        return "group:" + (root ?? group.Split('/')[0]);
     }
 
     // A row chosen through the search may sit in a closed branch; open the branch so the selection comes back.

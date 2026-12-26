@@ -346,14 +346,18 @@ public static class ProxyPassword
 {
     private const char Separator = '\0';
 
-    public static string Pack(BaseEntry proxy, string password) =>
-        string.Join(Separator, proxy.ProxyServer.Trim(), proxy.ProxyPort.Trim(), proxy.ProxyUser.Trim(), password);
+    public static string Pack(BaseEntry proxy, string password) => Pack(proxy.ProxyServer, proxy.ProxyPort, proxy.ProxyUser, password);
 
-    public static string? Unpack(BaseEntry proxy, string? stored)
+    public static string Pack(string server, string port, string user, string password) =>
+        string.Join(Separator, server.Trim(), port.Trim(), user.Trim(), password);
+
+    public static string? Unpack(BaseEntry proxy, string? stored) => Unpack(proxy.ProxyServer, proxy.ProxyPort, proxy.ProxyUser, stored);
+
+    public static string? Unpack(string server, string port, string user, string? stored)
     {
         if (string.IsNullOrEmpty(stored)) return null;
         var parts = stored.Split(Separator, 4);
-        return parts.Length == 4 && (parts[0], parts[1], parts[2]) == (proxy.ProxyServer.Trim(), proxy.ProxyPort.Trim(), proxy.ProxyUser.Trim()) &&
+        return parts.Length == 4 && (parts[0], parts[1], parts[2]) == (server.Trim(), port.Trim(), user.Trim()) &&
             parts[3].Length > 0 ? parts[3] : null;
     }
 }
@@ -413,10 +417,10 @@ public static class LaunchAuthentication
     }
 
     /// <summary>«Явное указание настроек» needs the address and a port 1–65535.</summary>
-    public static void CheckProxy(string server, string port)
+    public static void CheckProxy(string server, string port, string missing = "Прокси-сервер: укажите адрес и порт или выберите другой способ в «Использование Proxy».")
     {
         if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(port))
-            throw new ArgumentException("Прокси-сервер: укажите адрес и порт или выберите другой способ в «Использование Proxy».");
+            throw new ArgumentException(missing);
         if (server.Trim().Any(x => char.IsWhiteSpace(x) || x == '"'))
             throw new ArgumentException("Адрес прокси-сервера не должен содержать пробелы и кавычки.");
         if (!int.TryParse(port.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number is < 1 or > 65535)

@@ -14,9 +14,9 @@ internal static class Program
     {
         FileStream? instance = null;
         // Helper started by the program itself: waits for it to exit and applies a prepared update (see Updater.LaunchHelper).
-        if (args.Length == 5 && args[0] == "--apply-update" && int.TryParse(args[1], out var waitFor) && Version.TryParse(args[4], out var from))
+        if (args.Length == 6 && args[0] == "--apply-update" && int.TryParse(args[1], out var waitFor) && Version.TryParse(args[4], out var from) && long.TryParse(args[5], out var started))
         {
-            try { Environment.ExitCode = Updater.ApplyPending(waitFor, args[2], args[3], from); }
+            try { Environment.ExitCode = Updater.ApplyPending(waitFor, args[2], args[3], from, processStarted: started); }
             catch (Exception) { Environment.ExitCode = 7; }
             return;
         }
@@ -262,12 +262,22 @@ internal static class Program
     public static bool LightBuild => Updater.IsLight(typeof(Program).Assembly);
 
     /// <param name="keep">«Хранить прежних версий» of the profile: the archive is trimmed to it; null — not trimmed.</param>
-    public static Updater CreateUpdater(string repository = "", int? keep = null)
+    /// <param name="proxy">The proxy of the profile, for a caller that asks GitHub; the local work needs none. Reads the saved password.</param>
+    public static Updater CreateUpdater(string repository = "", int? keep = null, (UpdateProxySettings Settings, string SettingsPath)? proxy = null)
     {
         var name = repository.Length > 0 ? repository : GitHubReleaseSource.DefaultRepository;
         // HTTPS from the public repository; gh only when that fails (a private repository, the API limit).
         return new(AppContext.BaseDirectory, Environment.ProcessPath ?? throw new InvalidOperationException("Не удалось определить файл программы."),
-            new FallbackReleaseSource(new GitHubHttpReleaseSource(name), new GitHubReleaseSource(name))) { Keep = keep, Light = LightBuild };
+            Source()) { Keep = keep, Light = LightBuild };
+
+        IReleaseSource Source()
+        {
+            var connection = UpdateProxy.System;
+            try { if (proxy is { } given) connection = UpdateProxy.Read(given.Settings, given.SettingsPath); }
+            // Said when releases are asked for: a broken vault must not stop the program or its local work.
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidDataException) { return new UnavailableReleaseSource(ex); }
+            return new FallbackReleaseSource(new GitHubHttpReleaseSource(name, proxy: connection), new GitHubReleaseSource(name, proxy: connection));
+        }
     }
 
     private static int RunUpdate(UpdateCommand command, Version? rollbackVersion)
@@ -276,9 +286,10 @@ internal static class Program
         {
             var repository = "";
             int? keep = null;
-            try { var profile = new LibraryStore(LibraryStore.DefaultPath).Load(); repository = profile.UpdateRepository; keep = profile.KeepVersions; }
+            var proxy = new UpdateProxySettings();
+            try { var profile = new LibraryStore(LibraryStore.DefaultPath).Load(); repository = profile.UpdateRepository; keep = profile.KeepVersions; proxy = profile.UpdateProxy; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { }
-            var updater = CreateUpdater(repository, keep);
+            var updater = CreateUpdater(repository, keep, (proxy, LibraryStore.DefaultPath));
             // Direct replacement needs the exclusive hold: no other copy runs and none can start meanwhile.
             var impossible = false;
             using var exclusive = command == UpdateCommand.Check ? null : updater.TryExclusive(out impossible);

@@ -69,13 +69,13 @@ public sealed class StarterMenuUiTests
     public void AStarterIsShownByFamilyAndArchitectureWithoutBuildAndStartsOnClick()
     {
         using var temp = new TempProfile();
-        var common = Common(temp, "c");
-        var installation = Installation(temp, "c", "8.5.4.2072");
+        Common(temp, "c");
+        var installation = Installation(temp, "c", "8.5.4.2072", ownStarter: true);
         var (window, menu, chosen, starters) = Build(temp, [installation]);
         try
         {
             var starter = Assert.Single(starters);
-            Assert.Equal(common, starter.Executable);
+            Assert.Equal(Own(installation), starter.Executable);
             var item = Assert.Single(Items(menu));
             Assert.Equal("1С:Предприятие 8.5 (x64)", AutomationProperties.GetName(item));
             Assert.True(item.IsEnabled);
@@ -91,21 +91,21 @@ public sealed class StarterMenuUiTests
     public void BuildsOfOneFamilyAndArchitectureCollapseToTheNewestAndX86StaysSeparate()
     {
         using var temp = new TempProfile();
-        var common = Common(temp, "a");
-        var common85 = Installation(temp, "a", "8.5.4.2072", ownStarter: true);
+        Common(temp, "a");
+        var x64New85 = Installation(temp, "a", "8.5.4.2072", ownStarter: true);
         var x64New = Installation(temp, "a", "8.3.27.1989", ownStarter: true);
         var x64Old = Installation(temp, "a", "8.3.20.100", ownStarter: true);
         var x86New = Installation(temp, "a", "8.3.27.1989", PlatformArchitecture.X86, ownStarter: true);
         var x86Old = Installation(temp, "a", "8.3.18.1", PlatformArchitecture.X86, ownStarter: true);
         var old82 = Installation(temp, "a", "8.2.19.106", PlatformArchitecture.X86);
-        var (window, menu, chosen, starters) = Build(temp, [common85, x64Old, x64New, x86Old, x86New, old82]);
+        var (window, menu, chosen, starters) = Build(temp, [x64New85, x64Old, x64New, x86Old, x86New, old82]);
         try
         {
             var items = Items(menu);
             Assert.Equal(["1С:Предприятие 8.5 (x64)", "1С:Предприятие 8.3 (x64)", "1С:Предприятие 8.3", "1С:Предприятие 8.2"],
                 items.Select(x => AutomationProperties.GetName(x)));
             Assert.All(items, x => Assert.Null(x.ItemsSource));
-            Assert.Equal([common, Own(x64New), Own(x86New), old82.Executable],
+            Assert.Equal([Own(x64New85), Own(x64New), Own(x86New), old82.Executable],
                 items.Select(x => (string)ToolTip.GetTip(x)!));
             Assert.Equal(starters.Select(x => x.Executable), items.Select(x => (string)ToolTip.GetTip(x)!));
             Click(items[2]);
@@ -138,7 +138,7 @@ public sealed class StarterMenuUiTests
     public void FamiliesGoNewestFirstAndX64BeforeX86OfTheSameVersion()
     {
         using var temp = new TempProfile();
-        var common = Common(temp, "a");
+        Common(temp, "a");
         var older83 = Installation(temp, "a", "8.3.20.100", ownStarter: true);
         var newer85 = Installation(temp, "a", "8.5.4.2072");
         var old82 = Installation(temp, "a", "8.2.19.106", PlatformArchitecture.X86);
@@ -151,8 +151,7 @@ public sealed class StarterMenuUiTests
             var items = Items(menu);
             Assert.Equal(["1С:Предприятие 8.5 (x64)", "1С:Предприятие 8.3 (x64)", "1С:Предприятие 8.3", "1С:Предприятие 8.2"],
                 items.Select(x => AutomationProperties.GetName(x)));
-            // The common starter belongs to the newest pair of its root; another family uses the launcher of its own version.
-            Assert.Equal(common, starters[0].Executable);
+            Assert.Equal(newer85.Executable, starters[0].Executable);
             Assert.Equal(Own(newer83x64), starters[1].Executable);
             Assert.Equal(Own(newer83x86), starters[2].Executable);
             Assert.Equal(old82.Executable, starters[3].Executable);

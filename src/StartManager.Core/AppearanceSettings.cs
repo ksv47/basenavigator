@@ -46,6 +46,9 @@ public sealed record AppearanceSettings
     /// <summary>«Сортировать по наименованию» (SortByAlfa of the original's style panel and config.sme, true by default):
     /// off keeps the bases of a group in their manual order (OrderInTree of the .v8i record, ListOrder).</summary>
     public bool SortByName { get; init; } = true;
+    /// <summary>«Сворачивать все группы при запуске»: at a start every group of the list is collapsed, the sections stay open.
+    /// Off keeps the groups as they were in the last session.</summary>
+    public bool CollapseGroupsOnStart { get; init; }
     // «Цветовое оформление списка» (smFormOptions, «Выделение цветом в списке информационных баз»): the font colour of
     // the names, not of the whole row; empty means no colour of its own. The master switch gates the favourite and
     // version colours only — the mark of a missing base is a warning and stays configurable on its own.
@@ -126,7 +129,7 @@ public sealed record AppearanceSettings
     {
         Theme = AppearanceTheme.System, MinimumRowHeight = DefaultRowHeight, UnrecognizedSource = null, LoadWarning = null,
         SelectionIntensity = DefaultSelectionIntensity, ListTooltips = true, GroupsOnTop = true, SortByName = true,
-        ListColorsEnabled = false, FavoriteColorEnabled = false, FavoriteColor = "",
+        CollapseGroupsOnStart = false, ListColorsEnabled = false, FavoriteColorEnabled = false, FavoriteColor = "",
         Color85Enabled = false, Color85 = "", Color84Enabled = false, Color84 = "", Color83Enabled = false, Color83 = "",
         Color82Enabled = false, Color82 = "", Color81Enabled = false, Color81 = "",
         MissingBaseColor = "", MissingBaseBold = false, MissingBaseItalic = true, MissingBaseStrike = false,

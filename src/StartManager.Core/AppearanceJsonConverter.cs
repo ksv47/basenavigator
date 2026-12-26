@@ -7,7 +7,7 @@ namespace StartManager.Core;
 // subtree on unrelated saves; only an explicit style save/reset replaces invalid values.
 public sealed class AppearanceJsonConverter : JsonConverter<AppearanceSettings>
 {
-    private static readonly string[] Known = ["Theme", "List", "Interface", "Headers", "Dialogs", "MinimumRowHeight", "SelectionIntensity", "ListTooltips", "GroupsOnTop", "SortByName",
+    private static readonly string[] Known = ["Theme", "List", "Interface", "Headers", "Dialogs", "MinimumRowHeight", "SelectionIntensity", "ListTooltips", "GroupsOnTop", "SortByName", "CollapseGroupsOnStart",
         "ListColorsEnabled", "FavoriteColorEnabled", "FavoriteColor",
         "Color85Enabled", "Color85", "Color84Enabled", "Color84", "Color83Enabled", "Color83", "Color82Enabled", "Color82", "Color81Enabled", "Color81",
         "MissingBaseColor", "MissingBaseBold", "MissingBaseItalic", "MissingBaseStrike"];
@@ -81,6 +81,7 @@ public sealed class AppearanceJsonConverter : JsonConverter<AppearanceSettings>
             SelectionIntensity = Whole(Number(Property(raw, "SelectionIntensity"), defaults.SelectionIntensity, 0, 255), defaults.SelectionIntensity),
             ListTooltips = Flag("ListTooltips", defaults.ListTooltips), GroupsOnTop = Flag("GroupsOnTop", defaults.GroupsOnTop),
             SortByName = Flag("SortByName", defaults.SortByName),
+            CollapseGroupsOnStart = Flag("CollapseGroupsOnStart", defaults.CollapseGroupsOnStart),
             ListColorsEnabled = Flag("ListColorsEnabled", defaults.ListColorsEnabled),
             FavoriteColorEnabled = Flag("FavoriteColorEnabled", defaults.FavoriteColorEnabled), FavoriteColor = Color("FavoriteColor", defaults.FavoriteColor),
             Color85Enabled = Flag("Color85Enabled", defaults.Color85Enabled), Color85 = Color("Color85", defaults.Color85),
@@ -112,6 +113,7 @@ public sealed class AppearanceJsonConverter : JsonConverter<AppearanceSettings>
         writer.WriteNumber("SelectionIntensity", value.SelectionIntensity);
         writer.WriteBoolean("ListTooltips", value.ListTooltips); writer.WriteBoolean("GroupsOnTop", value.GroupsOnTop);
         writer.WriteBoolean("SortByName", value.SortByName);
+        writer.WriteBoolean("CollapseGroupsOnStart", value.CollapseGroupsOnStart);
         writer.WriteBoolean("ListColorsEnabled", value.ListColorsEnabled);
         writer.WriteBoolean("FavoriteColorEnabled", value.FavoriteColorEnabled); writer.WriteString("FavoriteColor", value.FavoriteColor);
         writer.WriteBoolean("Color85Enabled", value.Color85Enabled); writer.WriteString("Color85", value.Color85);

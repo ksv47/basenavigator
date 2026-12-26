@@ -7,19 +7,20 @@ namespace StartManager.Core;
 
 /// <summary>
 /// Reads releases of a public repository through the GitHub REST API over HTTPS, without gh and without a login (user's
-/// decision 07.11). The proxy is the default of HttpClient: the system one on Windows, HTTPS_PROXY on Linux. Only HTTPS is
+/// decision 07.11). The proxy is that of the settings (<see cref="UpdateProxy"/>), the system one by default. Only HTTPS is
 /// followed (also on redirects); a file never grows past the size the API told.
 /// </summary>
 /// <param name="handler">The HTTP handler; tests substitute one, the application shares one client per process.</param>
-public sealed class GitHubHttpReleaseSource(string repository = GitHubReleaseSource.DefaultRepository, HttpMessageHandler? handler = null) : IReleaseSource
+public sealed class GitHubHttpReleaseSource(string repository = GitHubReleaseSource.DefaultRepository, HttpMessageHandler? handler = null, UpdateProxy? proxy = null) : IReleaseSource
 {
     public string Repository { get; } = repository;
 
-    private readonly HttpClient client = handler is null ? Shared : new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient client = handler is null ? Shared(proxy ?? UpdateProxy.System) : new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
 
     // Redirects are followed here, not by the handler, so every hop is checked to be HTTPS.
-    private static readonly HttpClient Shared = new(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(10) })
-    { Timeout = Timeout.InfiniteTimeSpan };
+    private static HttpClient Shared(UpdateProxy proxy) => Clients.GetValue(proxy, static x => new(x.Handler()) { Timeout = Timeout.InfiniteTimeSpan });
+    // The system proxy is one object, so its client is shared by the process; a client of other settings goes with them.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UpdateProxy, HttpClient> Clients = [];
 
     private static readonly string Agent = "BaseNavigator/" + (Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "0");
 
@@ -159,6 +160,7 @@ public sealed class GitHubHttpReleaseSource(string repository = GitHubReleaseSou
     private void EnsureSuccess(HttpResponseMessage response)
     {
         if (response.IsSuccessStatusCode) return;
+        if (response.StatusCode == HttpStatusCode.ProxyAuthenticationRequired) throw (proxy ?? UpdateProxy.System).Refused();
         var code = (int)response.StatusCode;
         throw new InvalidOperationException(response.StatusCode switch
         {
@@ -171,8 +173,13 @@ public sealed class GitHubHttpReleaseSource(string repository = GitHubReleaseSou
 
     private static TimeoutException NoAnswer() => new("GitHub не ответил вовремя. Проверьте подключение и повторите.");
 
-    private static InvalidOperationException NoConnection(Exception error) =>
-        new($"Нет связи с GitHub по HTTPS: {error.Message.TrimEnd('.')}. Проверьте подключение и прокси.", error);
+    private InvalidOperationException NoConnection(Exception error) =>
+        // The tunnel of a proxy is refused with an exception, not with an answer: «… to proxy 'http://…/' failed with status code '407'».
+        // The quotes keep the digits of an address apart (Grok audit 26.12).
+        error is HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError } refused &&
+            (refused.StatusCode == HttpStatusCode.ProxyAuthenticationRequired || refused.Message.Contains("'407'", StringComparison.Ordinal))
+            ? (proxy ?? UpdateProxy.System).Refused(error)
+            : new InvalidOperationException($"Нет связи с GitHub по HTTPS: {error.Message.TrimEnd('.')}. Проверьте подключение и прокси.", error);
 
     /// <summary>The asynchronous call made synchronous for IReleaseSource; callers run on a worker thread or the console.</summary>
     private static T Run<T>(Func<Task<T>> call) => Task.Run(call).GetAwaiter().GetResult();

@@ -54,7 +54,8 @@ public static class ListFormatting
         var changedBases = bases.Zip(library.Bases).Count(x => x.First.Name != x.Second.Name);
         var renamed = map.Where(x => !x.Key.Equals(x.Value, StringComparison.Ordinal)).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
         var result = library with { Bases = bases, Groups = [.. library.Groups.Select(x => map.GetValueOrDefault(x, x))],
-            GroupFolders = StartManager.Core.Groups.MapFolders(library.GroupFolders, x => map.GetValueOrDefault(x, x)) };
+            GroupFolders = StartManager.Core.Groups.MapFolders(library.GroupFolders, x => map.GetValueOrDefault(x, x)),
+            GroupColors = StartManager.Core.Groups.MapColors(library.GroupColors, x => map.GetValueOrDefault(x, x)) };
         LibraryStore.Validate(result);
         return (result, renamed, changedBases, renamed.Count(x => !x.Key.Split('/')[^1].Equals(x.Value.Split('/')[^1], StringComparison.Ordinal)));
     }

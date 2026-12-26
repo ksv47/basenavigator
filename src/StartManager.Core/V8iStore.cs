@@ -165,6 +165,15 @@ public sealed class V8iStore(string path)
     public bool Lost { get; private set; }
     public bool HasPersistentId(Guid id) => entries.TryGetValue(id, out var section) && Guid.TryParse(section.Get("ID"), out _);
 
+    /// <summary>The ID of the group's own record in the open list when no other group record shares it; null when the group
+    /// has no record or its ID is ambiguous. Local settings (a colour, a folder) follow an external rename by this ID.</summary>
+    public Guid? GroupRecordId(string group)
+    {
+        var records = Records(folders);
+        if (!records.TryGetValue(Groups.Normalize(group), out var id) || id is null) return null;
+        return records.Values.Count(x => x == id) == 1 ? id : null;
+    }
+
     public Library Load(Library settings)
     {
         original = null; Lost = false;
@@ -250,8 +259,9 @@ public sealed class V8iStore(string path)
             }
         }
         loaded = settings with { ListPath = PathName, Bases = bases, Groups = folders.Keys.Concat(preservedGroups).Distinct(StringComparer.OrdinalIgnoreCase).ToList() };
-        // The folders of the groups (local settings) follow the group records as they are in the file now.
-        loaded = loaded with { GroupFolders = Groups.Reconcile(settings.GroupFolders ?? [], Records(folders), Groups.All(loaded)) };
+        // The local settings of the groups (folders, colours) follow the group records as they are in the file now.
+        loaded = loaded with { GroupFolders = Groups.Reconcile(settings.GroupFolders ?? [], Records(folders), Groups.All(loaded)),
+            GroupColors = Groups.ReconcileColors(settings.GroupColors ?? [], Records(folders), Groups.All(loaded)) };
         LibraryStore.Validate(loaded);
         Warnings = warnings;
         return loaded;
@@ -357,8 +367,9 @@ public sealed class V8iStore(string path)
         sections = result; entries = resultEntries; folders = resultFolders;
         original = output; normalizedOriginal = rendered;
         loaded = next with { ListPath = PathName, Groups = Groups.All(next) };
-        // A group record made by this save gets its ID now: its folder takes it, and follows a group renamed in the file.
-        loaded = loaded with { GroupFolders = Groups.Reconcile(next.GroupFolders, Records(resultFolders), loaded.Groups) };
+        // A group record made by this save gets its ID now: its folder and colour take it, and follow a group renamed in the file.
+        loaded = loaded with { GroupFolders = Groups.Reconcile(next.GroupFolders, Records(resultFolders), loaded.Groups),
+            GroupColors = Groups.ReconcileColors(next.GroupColors, Records(resultFolders), loaded.Groups) };
         return loaded;
     }
 

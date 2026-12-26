@@ -39,27 +39,14 @@ public sealed record UpdateProgress(UpdateStage Stage, long Received = 0, long? 
 }
 
 /// <summary>A release prepared for the helper. HelperError: the package is pending, but the helper did not start; the next start
-/// of the program starts it (Program.PrepareUpdateAtStart), so the version is applied after that run closes.
-/// RestartRequested: the user's install (the offer or the settings page) asked the helper to start the program again once it
-/// has applied the package; a restart requested without a helper stays pending for the helper of the next start.
-/// RestartError: that request could not be recorded; the package still installs on exit, without an automatic start.</summary>
-public sealed record StagedUpdate(Version Version, string? HelperError, bool RestartRequested = false, string? RestartError = null)
+/// of the program starts it (Program.PrepareUpdateAtStart), so the version is applied after that run closes.</summary>
+public sealed record StagedUpdate(Version Version, string? HelperError)
 {
     /// <summary>The status bar notice of the prepared release.</summary>
-    public string Notice
-    {
-        get
-        {
-            // Also said when the helper did not start now: the next start's helper reads the same marker and restarts after applying.
-            var restart = RestartError is { } error
-                ? $", но запросить автоматический перезапуск не удалось ({error.TrimEnd('.')}); запустите программу вручную"
-                : RestartRequested ? "; после установки программа запустится снова" : "";
-            return HelperError is null
-                ? $"Загружена версия {Version}; она будет установлена после закрытия программы{restart}"
-                : $"Загружена версия {Version}, но установщик не запустился ({HelperError.TrimEnd('.')}). " +
-                  $"Она будет установлена после следующего запуска и закрытия программы{restart}";
-        }
-    }
+    public string Notice => HelperError is null
+        ? $"Загружена версия {Version}; она будет установлена после закрытия программы"
+        : $"Загружена версия {Version}, но установщик не запустился ({HelperError.TrimEnd('.')}). " +
+          "Она будет установлена после следующего запуска и закрытия программы";
 }
 
 /// <summary>A running copy's hold on .run.lock (null if it could not be taken); Waited — files were being replaced at start.</summary>
@@ -87,7 +74,7 @@ public interface IReleaseSource
 /// <summary>Reads releases with the GitHub CLI (the fallback of <see cref="GitHubHttpReleaseSource"/>; needed for a private
 /// repository); its login is reused, no token is stored.</summary>
 /// <param name="gh">GitHub CLI executable; tests substitute another program.</param>
-public sealed class GitHubReleaseSource(string repository = GitHubReleaseSource.DefaultRepository, string gh = "gh") : IReleaseSource
+public sealed class GitHubReleaseSource(string repository = GitHubReleaseSource.DefaultRepository, string gh = "gh", UpdateProxy? proxy = null) : IReleaseSource
 {
     public string Repository { get; } = repository;
     public const string DefaultRepository = "ksv47/basenavigator";
@@ -136,6 +123,7 @@ public sealed class GitHubReleaseSource(string repository = GitHubReleaseSource.
         cancel.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(gh) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        proxy?.Apply(start);
         Process process;
         try { process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить gh."); }
         catch (System.ComponentModel.Win32Exception ex)
@@ -154,7 +142,7 @@ public sealed class GitHubReleaseSource(string repository = GitHubReleaseSource.
             while (!process.WaitForExit(200)) if (Stopped()) Stop(process, owned, cancel, output, error);
             while (!Task.WaitAll([output, error], 200)) if (Stopped()) Stop(process, owned, cancel, output, error);
             process.WaitForExit();
-            if (process.ExitCode != 0) throw Failure(process.ExitCode, error.Result);
+            if (process.ExitCode != 0) throw Failure(process.ExitCode, proxy?.Clean(error.Result) ?? error.Result);
             return output.Result;
         }
     }
@@ -242,7 +230,7 @@ public sealed class Updater
         VariantFile = "variant.txt", InventoryFile = "inventory.txt", Retired = ".old-", Unidentified = "unidentified";
     /// <summary>Files waiting for the program to exit; applied by the helper, never by the running program itself.</summary>
     public const string PendingFolder = ".pending-update";
-    private const string PendingInfo = "update.txt", RestartMarker = "restart", RestartArguments = "arguments.txt", ResultFile = ".update-result.txt",
+    private const string PendingInfo = "update.txt", RestartMarker = "restart", RestartVeto = ".cancelled", RestartArguments = "arguments.txt", ResultFile = ".update-result.txt",
         HelperLock = "running.lock", HelperLog = ".update-helper.log", RunLock = ".run.lock", AppliedFile = ".update-applied";
     private readonly string directory;
     private readonly string executable;
@@ -663,22 +651,13 @@ public sealed class Updater
 
     /// <summary>Prepares the release and starts the helper (window, background check and the update offer alike). A download
     /// or check failure throws and leaves nothing pending; a helper that does not start is reported with the package kept.
-    /// <paramref name="restart"/> is the user's own install («Загрузить» of the offer, «Установить обновление» of the settings):
-    /// the helper is asked to start the program again after it has applied the package. The background download, rollback
-    /// and the command line do not ask for it. The request is written only after the package is prepared; its failure is
-    /// reported in the result, the package stays for the usual install on exit.</summary>
+    /// The package alone never starts the program again: that is asked for separately, when the user restarts
+    /// (<see cref="RequestRestart"/>, issue #5).</summary>
     public StagedUpdate StageAndLaunch(ReleaseInfo release, Version current, string runtime, bool light, IEnumerable<string> restartArguments,
-        IProgress<UpdateProgress>? progress = null, CancellationToken cancel = default, bool restart = false)
+        IProgress<UpdateProgress>? progress = null, CancellationToken cancel = default)
     {
         Stage(release, runtime, light, progress, cancel);
-        var requested = false;
-        string? requestError = null;
-        if (restart)
-        {
-            try { RequestRestart(); requested = true; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { requestError = ex.Message; }
-        }
-        return new(release.Version, TryLaunchHelper(current, restartArguments), requested, requestError);
+        return new(release.Version, TryLaunchHelper(current, restartArguments));
     }
 
     /// <summary>LaunchHelper for prepared files: null when the helper started (or one already waits), else the reason.</summary>
@@ -707,8 +686,10 @@ public sealed class Updater
         // Restart the way the program was started: same arguments, same working folder (relative --settings).
         File.WriteAllLines(Path.Combine(helperFolder, RestartArguments), [Environment.CurrentDirectory, .. restartArguments]);
         var start = new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = helperFolder };
-        foreach (var argument in new[] { "--apply-update", (processId ?? Environment.ProcessId).ToString(System.Globalization.CultureInfo.InvariantCulture),
-                     directory, Path.GetFileName(executable), current.ToString() })
+        // The start time is told too: by the time the helper looks, another process may already have the id (Luna audit 26.12).
+        var waitFor = processId ?? Environment.ProcessId;
+        foreach (var argument in new[] { "--apply-update", waitFor.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                     directory, Path.GetFileName(executable), current.ToString(), (Started(waitFor) ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture) })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Не удалось запустить установку обновления.");
         return true;
@@ -721,11 +702,63 @@ public sealed class Updater
         TryDelete(Path.Combine(directory, PendingFolder));
     }
 
-    /// <summary>Asks the helper to start the program again after applying the update.</summary>
+    /// <summary>Asks the helper to start the program again after applying the update. The request is a file of this very process
+    /// (its id and start time), so a copy that clears an old request can never remove a new one (<see cref="DropOldRestarts"/>).</summary>
     public void RequestRestart()
     {
         BeforeRequestRestart?.Invoke();
-        File.WriteAllText(Path.Combine(directory, PendingFolder, RestartMarker), "");
+        File.WriteAllText(OwnRestart, "");
+        File.Delete(OwnRestart + RestartVeto);
+    }
+
+    /// <summary>Takes the request of this process back: the restart did not happen, so a later exit must stay an exit (issue #5).</summary>
+    public void CancelRestart() => Withdraw(OwnRestart);
+
+    private string OwnRestart => Path.Combine(directory, PendingFolder, OwnRestartName);
+    public static string OwnRestartName { get; } = OfThisProcess();
+
+    private static string OfThisProcess() => RestartName(Environment.ProcessId, Started(Environment.ProcessId) ?? 0);
+
+    internal static string RestartName(int processId, long started) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{RestartMarker}.{processId}.{started}");
+
+    /// <summary>A request whose file is held by something (an antivirus) is overruled by a veto beside it.</summary>
+    private static void Withdraw(string marker)
+    {
+        if (!File.Exists(marker)) return;
+        try { File.Delete(marker); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { File.WriteAllText(marker + RestartVeto, ""); }
+    }
+
+    /// <summary>The name of a request or of its veto; the plain name is that of 0.4.7 and older.</summary>
+    private static bool IsRestartFile(string name) => name == RestartMarker || RestartOwner(name.EndsWith(RestartVeto, StringComparison.Ordinal) ? name[..^RestartVeto.Length] : name) is not null;
+
+    private static (int Id, long Started)? RestartOwner(string name) =>
+        name.Split('.') is [RestartMarker, var id, var started] &&
+        int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var process) &&
+        long.TryParse(started, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? (process, seconds) : null;
+
+    private static string[] RestartRequests(string pending) => !Directory.Exists(pending) ? [] :
+        [.. Directory.GetFiles(pending, RestartMarker + ".*").Where(x => RestartOwner(Path.GetFileName(x)) is not null)];
+
+    private static bool RestartAsked(string pending) => RestartRequests(pending).Any(x => !File.Exists(x + RestartVeto));
+
+    /// <summary>Withdraws the requests nobody waits for: the process that asked has ended and no helper runs.</summary>
+    /// <param name="judged">Tests: called between the look at a request and its removal.</param>
+    internal void DropOldRestarts(Action? judged = null)
+    {
+        foreach (var request in RestartRequests(Path.Combine(directory, PendingFolder)))
+        {
+            if (Asking(RestartOwner(Path.GetFileName(request))!.Value) || HelperRunning()) continue;
+            judged?.Invoke();
+            Withdraw(request);
+        }
+    }
+
+    /// <summary>The process that asked still runs: its helper may be starting. A process that merely got the same id later does not count.</summary>
+    private static bool Asking((int Id, long Started) owner)
+    {
+        return owner.Id != Environment.ProcessId && SameProcess(owner.Id, owner.Started);
     }
 
     private bool HelperRunning() => Directory.GetDirectories(directory, ".helper-*").Any(x => Held(Path.Combine(x, HelperLock)));
@@ -825,6 +858,9 @@ public sealed class Updater
     public string? ResumePending(Version current, IEnumerable<string> restartArguments)
     {
         if (PendingVersion is not { } pending || FromPrevious) return null;
+        // A request of an earlier run was for the exit of that run: the exit of this one must not start the program (issue #5).
+        try { DropOldRestarts(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* The folder cannot be written: nor can the update be applied. */ }
         return TryLaunchHelper(current, restartArguments) is { } error
             ? $"Версия {pending} не установлена: установщик не запустился ({error.TrimEnd('.')}). Установка будет повторена при следующем запуске."
             : $"Версия {pending} будет установлена после закрытия всех окон программы";
@@ -841,7 +877,7 @@ public sealed class Updater
     /// records the outcome and restarts the program when asked and its arguments were read.
     /// </summary>
     public static int ApplyPending(int processId, string directory, string executableName, Version current, Func<int, bool>? running = null,
-        Action<string, IReadOnlyList<string>>? start = null, string? helperFolder = null, TimeSpan? lockWait = null, Func<string, string?>? probe = null)
+        Action<string, IReadOnlyList<string>>? start = null, string? helperFolder = null, TimeSpan? lockWait = null, Func<string, string?>? probe = null, long? processStarted = null)
     {
         var executable = Path.Combine(directory, executableName);
         // Another copy of the program holding .run.lock is waited for, but not forever: the helper reports and exits,
@@ -866,7 +902,7 @@ public sealed class Updater
         {
             using var helperLock = new FileStream(Path.Combine(helperFolder, HelperLock), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             Log($"started for process {processId}, version {current}");
-            running ??= IsRunning;
+            running ??= Following(processId, processStarted);
             while (running(processId)) Thread.Sleep(500);
             // The helper runs from its own copy: the program file is not running and is replaced in one rename (Codex audit 15.10).
             var updater = new Updater(directory, executable, new NoSource(), probe) { RunningExecutable = Path.Combine(helperFolder, executableName) };
@@ -887,7 +923,7 @@ public sealed class Updater
                         Thread.Sleep((int)Math.Clamp(patience.TotalMilliseconds, 1, 500)); attempt--; continue;
                     }
                     var pending = Path.Combine(directory, PendingFolder);
-                    restart = File.Exists(Path.Combine(pending, RestartMarker));
+                    restart = RestartAsked(pending);
                     var saved = Path.Combine(helperFolder, RestartArguments);
                     arguments = File.Exists(saved) ? File.ReadAllLines(saved) : null;
                     var recovered = updater.NeedsRecovery;
@@ -941,7 +977,7 @@ public sealed class Updater
         if (saved is not null) light = null;
         var whole = info.Length > 3 ? info[3] : "";
         var files = Directory.GetFiles(pending, "*", SearchOption.AllDirectories).Select(x => Path.GetRelativePath(pending, x))
-            .Where(x => x is not (PendingInfo or RestartMarker or RestartArguments or InventoryFile)).ToArray();
+            .Where(x => x is not (PendingInfo or RestartArguments or InventoryFile) && !IsRestartFile(x)).ToArray();
         if (!files.Contains(Path.GetFileName(executable)) || files.Any(x => !IsProgramFile(x)))
             throw new InvalidDataException("Подготовленное обновление неполное или повреждено.");
         // Each attempt works on a copy: the prepared package stays complete until the update has succeeded.
@@ -995,12 +1031,34 @@ public sealed class Updater
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static bool IsRunning(int processId)
+    /// <summary>When the process with this id started, the same number for every process that asks: file time on Windows, the clock
+    /// ticks since the boot on Linux (.NET works its StartTime out of the clock there, which differs between processes). Null when
+    /// there is no such process or it does not tell.</summary>
+    internal static long? Started(int processId)
     {
-        try { using var process = Process.GetProcessById(processId); return !process.HasExited; }
-        catch (ArgumentException) { return false; }
-        catch (InvalidOperationException) { return false; }
+        try
+        {
+            if (OperatingSystem.IsLinux())
+            {
+                // «pid (name) state …»: the name may hold spaces and brackets; the start is the 22nd field, the state the 3rd.
+                var stat = File.ReadAllText($"/proc/{processId}/stat");
+                var fields = stat[(stat.LastIndexOf(')') + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return fields.Length > 19 && fields[0] is not ("Z" or "X") &&
+                    long.TryParse(fields[19], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ticks) ? ticks : null;
+            }
+            using var process = Process.GetProcessById(processId);
+            return process.HasExited ? null : process.StartTime.ToFileTimeUtc();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) { return null; }
     }
+
+    private static bool SameProcess(int processId, long started) => Started(processId) == started;
+
+    /// <summary>Whether the process the helper was started for still runs: another one that gets its id later is not waited for (Grok
+    /// audit 26.12). A process that does not tell its start is not waited for either: .run.lock keeps the files of a running copy.</summary>
+    /// <param name="started">The start time told by the process that launched the helper; without it, that of the process now.</param>
+    internal static Func<int, bool> Following(int processId, long? started = null) =>
+        (started ?? Started(processId)) is { } known ? id => SameProcess(id, known) : _ => false;
 
     /// <param name="arguments">The working folder first, then the program arguments.</param>
     private static void StartProgram(string executable, IReadOnlyList<string> arguments)

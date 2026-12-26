@@ -54,6 +54,7 @@ public sealed partial class MainWindow
                 else await Task.Run(() => settingsStore.Save(next));
                 var common = await Task.Run(() => LoadCommonLists(next, settingsStore.PathName));
                 if (closed) return (next, warning);
+                var previousSource = ActivitySource; var collapseBefore = library.Appearance.CollapseGroupsOnStart;
                 store = settingsStore; baseline = library = next; sharedList = source; commonLists = common;
                 zoomChanged = false;
                 // Before Refresh(): its platform scan must see the folders just saved.
@@ -62,11 +63,16 @@ public sealed partial class MainWindow
                 loadFailed = false;
                 collapsed.Clear(); collapsedSections.Clear(); search.Text = "";
                 RebuildInterface(); Refresh(); await LoadActivity();
+                // The startup collapse setting applies to the open window when it or the list is changed; other applies keep
+                // their previous behavior (the groups and sections are left open).
+                if (!closed && (collapseBefore != library.Appearance.CollapseGroupsOnStart || previousSource != ActivitySource))
+                    RestoreSavedView();
                 NoteTrayUnavailable();
                 status.Text = warning ?? (import is null ? "Настройки сохранены. " + SourceDescription() : "Импорт завершён. Открыт локальный список.");
                 return (library, warning);
             }, trayAvailable: TrayAvailable, autostart: Autostart.ForCurrentUser());
         dialog.HelpRequested = () => ShowShortHelpForSettings(dialog);
+        dialog.RestartRequested = RestartForUpdate;
         await dialog.ShowDialog(this);
     }
 }

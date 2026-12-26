@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Automatic update at startup (Настройки → Автообновление); failures are logged, said in the status line and never block the list.</summary>
-    private async Task CheckUpdatesAsync(UpdateMode mode, string repository, int keep)
+    private async Task CheckUpdatesAsync(UpdateMode mode, string repository, int keep, UpdateProxySettings proxy)
     {
         if (mode == UpdateMode.Off) return;
         try
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
             var progress = new Progress<UpdateProgress>(p => { if (!finished) ShowBackgroundUpdate(p.Percent); });
             string? Check()
             {
-                var updater = Program.CreateUpdater(repository, keep);
+                var updater = Program.CreateUpdater(repository, keep, (proxy, store.PathName));
                 if (updater.FromPrevious || updater.PendingVersion is not null || Updater.ChangedInThisProcess) return null;
                 var latest = updater.Latest();
                 if (latest.Version <= current) return null;

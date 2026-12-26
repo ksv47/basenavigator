@@ -126,7 +126,7 @@ public sealed partial class MainWindow
         body.Children.Add(progressRow);
         var buttons = new DockPanel();
         var later = SettingsWindow.Command("Напомнить позже", () => dialog.Close(false)); later.IsCancel = true;
-        var keep = library.KeepVersions; var repository = offeredRepository;
+        var keep = library.KeepVersions; var repository = offeredRepository; var proxy = library.UpdateProxy;
         CancellationTokenSource? running = null;
         OfferResult? result = null;
         Button download = null!;
@@ -145,10 +145,8 @@ public sealed partial class MainWindow
                 // the next start of the program starts the helper (the notice says so); a retry would only meet the restart rule.
                 result = new(await Task.Run(() =>
                 {
-                    // Issue #5: the user's own «Загрузить» asks the helper to start the new version once it has installed it; the
-                    // background download does not (the startup check of CheckUpdatesAsync keeps the previous behaviour).
-                    try { return Program.CreateUpdater(repository, keep).StageAndLaunch(release, current, Updater.CurrentRuntime, Program.LightBuild,
-                        Program.RestartArguments, progress, cancel.Token, restart: true); }
+                    try { return Program.CreateUpdater(repository, keep, (proxy, store.PathName)).StageAndLaunch(release, current, Updater.CurrentRuntime, Program.LightBuild,
+                        Program.RestartArguments, progress, cancel.Token); }
                     finally { finished = true; }
                 }), null);
             }
@@ -187,6 +185,50 @@ public sealed partial class MainWindow
         // «Напомнить позже» (or the window closed): it does not come up by itself again in this session; the notice still opens it.
         if (result is null) { pendingUpdate.Settled(); if (!closed) RestoreListFocus(); return; }
         OfferDownloaded(release, result);
+        // The helper waits: the restart is the user's answer now, not a side effect of a later «Выход» (issue #5).
+        if (result.Staged is { HelperError: null } && !closed) await OfferRestart(release.Version, Program.CreateUpdater(repository, keep));
+    }
+
+    // The restart the user agreed to: its request is taken back when the program does not close after all.
+    private Updater? restartUpdater;
+
+    internal async Task OfferRestart(Version version, Updater updater)
+    {
+        try
+        {
+            if (await UpdateRestart.Ask(this, typography, version) && !closed) RestartForUpdate(updater);
+        }
+        catch (Exception ex)
+        {
+            // The window was hidden meanwhile: the version is installed on exit all the same.
+            AppLog.Warning("update.restart.failed", ex);
+        }
+    }
+
+    /// <summary>Closes the program as «Выход» does and has the helper start the installed version. Null when the program closes
+    /// (now or once the write in progress has ended), otherwise the reason it stays open; no later exit restarts it then.</summary>
+    internal string? RestartForUpdate(Updater updater)
+    {
+        if (closed) return null;
+        try { updater.RequestRestart(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warning("update.restart.failed", ex);
+            return status.Text = $"Перезапуск не выполнен: {LegacyImport.ErrorMessage(ex)} Версия будет установлена после закрытия программы.";
+        }
+        restartUpdater = updater;
+        AppLog.Info("update.restart.asked");
+        ExitProgram();
+        return closed || restartUpdater is not null ? null : status.Text;
+    }
+
+    /// <summary>The exit was refused or cancelled: the next one is an ordinary exit again.</summary>
+    private void ForgetRestart()
+    {
+        if (restartUpdater is not { } updater) return;
+        restartUpdater = null;
+        try { updater.CancelRestart(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppLog.Warning("update.restart.cancel_failed", ex); }
     }
 
     /// <summary>What «Загрузить» of the offer came to: the prepared release, or why not (a cancel is an OperationCanceledException).</summary>

@@ -16,6 +16,30 @@ internal static class DialogLayout
 
     public static Control Field(string caption, Control field) => Field(Label(caption), field);
 
+    /// <summary>Digits only, five at most (decision of the user 12.11.2026): what is typed or pasted passes
+    /// LaunchAuthentication.PortInput; the port already there is shown and saved as it is, and its range is checked when saved. No
+    /// MaxLength: it is not needed with the filter and would not have to touch a longer value of a list.</summary>
+    public static void PortInput(TextBox port)
+    {
+        port.AddHandler(Avalonia.Input.InputElement.TextInputEvent, (_, e) =>
+        {
+            var kept = Core.LaunchAuthentication.PortInput(port.Text, port.SelectionStart, port.SelectionEnd, e.Text);
+            if (kept.Length == 0) e.Handled = true; else e.Text = kept;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // Ctrl+V, Shift+Insert and the menu's «Вставить» (TextBox.Paste) inserted the clipboard as it is: it goes through the same
+        // filter as typing, as one input (one undo step, the selection replaced).
+        port.PastingFromClipboard += async (_, e) =>
+        {
+            e.Handled = true;
+            try
+            {
+                if (TopLevel.GetTopLevel(port)?.Clipboard is not { } clipboard || await Avalonia.Input.Platform.ClipboardExtensions.TryGetTextAsync(clipboard) is not { Length: > 0 } text) return;
+                port.RaiseEvent(new Avalonia.Input.TextInputEventArgs { RoutedEvent = Avalonia.Input.InputElement.TextInputEvent, Source = port, Text = text });
+            }
+            catch (Exception ex) { AppLog.Warning("proxy.port.paste.failed", ex); }
+        };
+    }
+
     /// <summary>The wrapped texts standing in a vertical panel of <paramref name="root"/> (hints under the fields) never get wider than
     /// that panel. When the vertical scroll bar of a page appears after the page was measured without it, the panel is arranged
     /// narrower than the texts were wrapped for and their end went under the bar (the /UC warning at 22 pt, Linux check 27.10).

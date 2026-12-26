@@ -567,6 +567,8 @@ public sealed class UpdaterTests : IDisposable
         var updater = new Updater(app, Path.Combine(folder, "gone", Exe), new FolderSource(releases, Release), _ => "0.2.0.21");
         var staged = updater.StageAndLaunch(Release, Current, Runtime, true, []);
         Assert.NotNull(staged.HelperError);
+        // The download itself never asks for a restart (issue #5).
+        Assert.Empty(Directory.GetFiles(Path.Combine(app, Updater.PendingFolder), "restart*"));
         Assert.Equal("0.2.0.21", updater.PendingVersion);
         Assert.Equal("new program", Read(Updater.PendingFolder, Exe));
         Assert.Equal("old program", Read(Exe));
@@ -580,87 +582,157 @@ public sealed class UpdaterTests : IDisposable
         Assert.Equal("0.2.0.21", Create().PendingVersion);
     }
 
-    // Issue #5: only the user's own install asks the helper to start the new version again; the background download keeps the
-    // previous behaviour. The request is written after the package is prepared, also when the helper did not start now.
+    // Issue #5 (the comment of 24.12): preparing a version never asks for a restart, so a later «Выход» stays an exit.
     [Fact]
-    public void ExplicitInstallRequestsRestartAndBackgroundDoesNot()
+    public void APreparedVersionIsInstalledOnExitWithoutStartingTheProgram()
     {
         Package(Good);
-        Updater RestartRefusingHelper() => new(app, Path.Combine(folder, "gone", Exe), new FolderSource(releases, Release), FakeProbe)
-            { Keep = 3, Light = true };
-
-        var background = RestartRefusingHelper().StageAndLaunch(Release, Current, Runtime, true, []);
-        Assert.False(background.RestartRequested);
-        Assert.Null(background.RestartError);
-        Assert.False(File.Exists(Path.Combine(app, Updater.PendingFolder, "restart")));
-        Assert.StartsWith("Загружена версия 0.2.0.21, но установщик не запустился", background.Notice);
-        Restart();
-        Create().DiscardPending();
-
-        var explicitInstall = RestartRefusingHelper().StageAndLaunch(Release, Current, Runtime, true, [], restart: true);
-        Assert.True(explicitInstall.RestartRequested);
-        Assert.Null(explicitInstall.RestartError);
-        Assert.NotNull(explicitInstall.HelperError);
-        Assert.Equal(Updater.HelperFailure, explicitInstall.HelperError);
-        Assert.True(File.Exists(Path.Combine(app, Updater.PendingFolder, "restart")));
-        // The helper did not start now: the package waits for the next start, whose helper also restarts the program.
-        Assert.StartsWith("Загружена версия 0.2.0.21, но установщик не запустился (", explicitInstall.Notice);
-        Assert.EndsWith("Она будет установлена после следующего запуска и закрытия программы; после установки программа запустится снова", explicitInstall.Notice);
-    }
-
-    // The request stays with the package: the helper of a later start applies the update and starts the new program.
-    [Fact]
-    public void RestartRequestedWithAPackageThatWaitsIsHonoredByTheNextStart()
-    {
-        Package(Good);
-        var updater = new Updater(app, Path.Combine(folder, "gone", Exe), new FolderSource(releases, Release), FakeProbe) { Keep = 3, Light = true };
-        var staged = updater.StageAndLaunch(Release, Current, Runtime, true, ["--settings", "x y.json"], restart: true);
-        Assert.NotNull(staged.HelperError);
-        Assert.True(staged.RestartRequested);
-        Restart();
-        var cwd = Path.Combine(folder, "start folder"); Directory.CreateDirectory(cwd);
-        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [cwd, "--settings", "x y.json"]);
-        (string Exe, IReadOnlyList<string> Args)? started = null;
-        Assert.Equal(0, Helper(start: (exe, args) => started = (exe, args)));
-        Assert.Equal(Path.Combine(app, Exe), started?.Exe);
-        Assert.Equal([cwd, "--settings", "x y.json"], started?.Args);
+        Create().Stage(Release, Runtime, true);
+        Assert.False(File.Exists(Path.Combine(app, Updater.PendingFolder, Updater.OwnRestartName)));
+        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [folder]);
+        var started = false;
+        Assert.Equal(0, Helper(start: (_, _) => started = true));
         Assert.Equal("new program", Read(Exe));
-        Assert.False(Directory.Exists(Path.Combine(app, Updater.PendingFolder)));
+        Assert.False(started);
     }
 
-    // An unwritable request does not undo the prepared package: it still installs on exit, and the failure is reported.
+    // The restart was asked for, but the program did not close: the request is taken back.
     [Fact]
-    public void ARequestThatCannotBeRecordedIsSaidAndKeepsThePackage()
+    public void ACancelledRestartLeavesAnOrdinaryInstallOnExit()
+    {
+        Package(Good);
+        var updater = Create();
+        updater.Stage(Release, Runtime, true);
+        updater.RequestRestart();
+        updater.CancelRestart();
+        updater.CancelRestart();
+        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [folder]);
+        var started = false;
+        Assert.Equal(0, Helper(start: (_, _) => started = true));
+        Assert.Equal("new program", Read(Exe));
+        Assert.False(started);
+    }
+
+    // A request left by an earlier run (its helper never applied the package) is not for the exit of this run.
+    [Fact]
+    public void ARequestOfAnEarlierRunIsDroppedAtTheNextStart()
     {
         Package(Good);
         var updater = new Updater(app, Path.Combine(folder, "gone", Exe), new FolderSource(releases, Release), FakeProbe) { Keep = 3, Light = true };
-        Updater.BeforeRequestRestart = () => throw new IOException("disk full");
-        StagedUpdate staged;
-        try { staged = updater.StageAndLaunch(Release, Current, Runtime, true, [], restart: true); }
-        finally { Updater.BeforeRequestRestart = null; }
-        Assert.False(staged.RestartRequested);
-        Assert.Equal("disk full", staged.RestartError);
-        Assert.False(File.Exists(Path.Combine(app, Updater.PendingFolder, "restart")));
+        Assert.NotNull(updater.StageAndLaunch(Release, Current, Runtime, true, []).HelperError);
+        updater.RequestRestart();
+        Restart();
+        Assert.NotNull(updater.ResumePending(Current, []));
+        Assert.False(File.Exists(Path.Combine(app, Updater.PendingFolder, Updater.OwnRestartName)));
         Assert.Equal("0.2.0.21", updater.PendingVersion);
-        Assert.Equal("new program", Read(Updater.PendingFolder, Exe));
     }
 
-    [Fact]
-    public void TheNoticeOfAPreparedReleaseNamesTheAutomaticStartAndItsFailure()
+    // Another copy asked for the restart: a copy started meanwhile must not drop that request, whether its helper already waits or is
+    // still starting (the asking process runs). A process that only has the same id does not keep an old request.
+    [Theory, InlineData(true), InlineData(false)]
+    public void ARequestOfAnotherCopyIsKept(bool helperWaits)
     {
-        Assert.Equal("Загружена версия 0.2.0.21; она будет установлена после закрытия программы; после установки программа запустится снова",
-            new StagedUpdate(Next, null, RestartRequested: true).Notice);
-        Assert.Equal("Загружена версия 0.2.0.21; она будет установлена после закрытия программы, но запросить автоматический перезапуск " +
-            "не удалось (disk full); запустите программу вручную", new StagedUpdate(Next, null, RestartError: "disk full.").Notice);
-        Assert.Equal("Загружена версия 0.2.0.21, но установщик не запустился (gone). " +
-            "Она будет установлена после следующего запуска и закрытия программы; после установки программа запустится снова",
-            new StagedUpdate(Next, "gone", RestartRequested: true).Notice);
-        Assert.Equal("Загружена версия 0.2.0.21, но установщик не запустился (gone). " +
-            "Она будет установлена после следующего запуска и закрытия программы, но запросить автоматический перезапуск " +
-            "не удалось (disk full); запустите программу вручную", new StagedUpdate(Next, "gone", RestartError: "disk full.").Notice);
-        Assert.Equal("Загружена версия 0.2.0.21, но установщик не запустился (gone). " +
-            "Она будет установлена после следующего запуска и закрытия программы",
-            new StagedUpdate(Next, "gone").Notice);
+        Package(Good);
+        var updater = new Updater(app, Path.Combine(folder, "gone", Exe), new FolderSource(releases, Release), FakeProbe) { Keep = 3, Light = true };
+        updater.Stage(Release, Runtime, true);
+        using var helper = helperWaits
+            ? new FileStream(Path.Combine(HelperFolder, "running.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None) : null;
+        using var other = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsWindows() ? "ping" : "sleep",
+            OperatingSystem.IsWindows() ? "-n 60 127.0.0.1" : "60") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        string Request(long started)
+        {
+            var file = Path.Combine(app, Updater.PendingFolder, Updater.RestartName(other.Id, started));
+            File.WriteAllText(file, ""); return file;
+        }
+        string marker;
+        try
+        {
+            var start = Updater.Started(other.Id)!.Value;
+            marker = Request(start);
+            var reused = Request(start - 1);
+            updater.ResumePending(Current, []);
+            Assert.True(File.Exists(marker));
+            Assert.Equal(helperWaits, File.Exists(reused));
+        }
+        finally { other.Kill(); other.WaitForExit(); }
+        // The asking copy has ended without a helper: now the request is an old one.
+        if (helperWaits) return;
+        updater.ResumePending(Current, []);
+        Assert.False(File.Exists(marker));
+    }
+
+    // The helper waits for the very process it was started for, not for another one that got its id.
+    [Fact]
+    public void TheHelperDoesNotWaitForAnotherProcessWithTheSameId()
+    {
+        var started = Updater.Started(Environment.ProcessId)!.Value;
+        Assert.True(Updater.Following(Environment.ProcessId)(Environment.ProcessId));
+        Assert.True(Updater.Following(Environment.ProcessId, started)(Environment.ProcessId));
+        Assert.False(Updater.Following(Environment.ProcessId, started - 1)(Environment.ProcessId));
+        Assert.False(Updater.Following(int.MaxValue)(int.MaxValue));
+        // The id was taken before the helper looked: it was told another start time, so it installs without waiting.
+        Package(Good);
+        Create().Stage(Release, Runtime, true);
+        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [folder]);
+        Assert.Equal(0, Updater.ApplyPending(Environment.ProcessId, app, Exe, Current, null, (_, _) => { }, HelperFolder, TimeSpan.FromSeconds(5), FakeProbe, started - 1));
+        Assert.Equal("new program", Read(Exe));
+    }
+
+    // A copy judges an old request, another one asks at that very moment: only the old request goes.
+    [Fact]
+    public void ANewRequestSurvivesTheRemovalOfAnOldOne()
+    {
+        Package(Good);
+        var updater = Create();
+        updater.Stage(Release, Runtime, true);
+        var pending = Path.Combine(app, Updater.PendingFolder);
+        var old = Path.Combine(pending, Updater.RestartName(Environment.ProcessId, Updater.Started(Environment.ProcessId)!.Value - 1));
+        File.WriteAllText(old, "");
+        updater.DropOldRestarts(updater.RequestRestart);
+        Assert.False(File.Exists(old));
+        Assert.True(File.Exists(Path.Combine(pending, Updater.OwnRestartName)));
+        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [folder]);
+        var started = false;
+        Assert.Equal(0, Helper(start: (_, _) => started = true));
+        Assert.True(started);
+    }
+
+    // A package left by 0.4.7 with its request is still installed, without the restart.
+    [Fact]
+    public void TheRequestOfAnOlderVersionIsIgnored()
+    {
+        Package(Good);
+        Create().Stage(Release, Runtime, true);
+        File.WriteAllText(Path.Combine(app, Updater.PendingFolder, "restart"), "");
+        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [folder]);
+        var started = false;
+        Assert.Equal(0, Helper(start: (_, _) => started = true));
+        Assert.Equal("new program", Read(Exe));
+        Assert.False(started);
+    }
+
+    // The file of the request is held, so it cannot be removed: the helper must not follow it all the same; a new request counts again.
+    [Fact]
+    public void ACancelledRequestThatCannotBeRemovedIsNotFollowed()
+    {
+        Package(Good);
+        var updater = Create();
+        updater.Stage(Release, Runtime, true);
+        updater.RequestRestart();
+        var veto = Path.Combine(app, Updater.PendingFolder, Updater.OwnRestartName + ".cancelled");
+        if (OperatingSystem.IsWindows())
+        {
+            using (new FileStream(Path.Combine(app, Updater.PendingFolder, Updater.OwnRestartName), FileMode.Open, FileAccess.Read, FileShare.None)) updater.CancelRestart();
+            Assert.True(File.Exists(veto));
+            updater.RequestRestart();
+            Assert.False(File.Exists(veto));
+        }
+        File.WriteAllText(veto, "");
+        File.WriteAllLines(Path.Combine(HelperFolder, "arguments.txt"), [folder]);
+        var started = false;
+        Assert.Equal(0, Helper(start: (_, _) => started = true));
+        Assert.Equal("new program", Read(Exe));
+        Assert.False(started);
     }
 
     [Fact] public void FailedDownloadLeavesNothingPending()
@@ -922,7 +994,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.True(updater.NeedsRecovery);
         // The fixture program cannot be started; the request for the helper is prepared all the same.
         Assert.ThrowsAny<System.ComponentModel.Win32Exception>(() => updater.LaunchRecovery(Current, ["--x"]));
-        Assert.True(File.Exists(Path.Combine(app, Updater.PendingFolder, "restart")));
+        Assert.True(File.Exists(Path.Combine(app, Updater.PendingFolder, Updater.OwnRestartName)));
     }
 
     // Grok full audit 24.10, P2-2: the helper of the repair or of a prepared update did not start, and the start went on silently on

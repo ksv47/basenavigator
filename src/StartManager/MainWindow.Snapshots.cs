@@ -253,10 +253,10 @@ public sealed partial class MainWindow
         }
         // The snapshot's own state wins; a snapshot of a shared list or of the original has none, so a base with the same ID
         // keeps the client, the version rule and the unknown fields it has now.
-        List<BaseEntry> restoredBases; List<string> restoredGroups; List<GroupFolder>? restoredFolders = null;
+        List<BaseEntry> restoredBases; List<string> restoredGroups; List<GroupFolder>? restoredFolders = null; List<GroupColor>? restoredColors = null;
         try
         {
-            if (await Task.Run(() => Snapshots.ReadState(item)) is { } state) { var local = LocalListState.Read(state); restoredBases = local.Bases; restoredGroups = local.Groups; restoredFolders = local.GroupFolders; }
+            if (await Task.Run(() => Snapshots.ReadState(item)) is { } state) { var local = LocalListState.Read(state); restoredBases = local.Bases; restoredGroups = local.Groups; restoredFolders = local.GroupFolders; restoredColors = local.GroupColors; }
             else
             {
                 restoredBases = BaseEdit.KeepLocal(parsed.Bases, library.Bases);
@@ -265,9 +265,10 @@ public sealed partial class MainWindow
         }
         catch (Exception ex) { status.Text = "Снимок не прочитан: " + LegacyImport.ErrorMessage(ex); return false; }
         if (RefuseForbiddenRemovals(restoredBases)) return false;
-        // The folders of the snapshot; an older snapshot has none, so the folders now stay with the groups it still has.
+        // The folders and colours of the snapshot; an older snapshot has none, so the local ones now stay with the groups it still has.
         var restored = library with { Bases = restoredBases, Groups = restoredGroups };
-        restored = restored with { GroupFolders = Groups.Existing(restoredFolders ?? library.GroupFolders, restored) };
+        restored = restored with { GroupFolders = Groups.Existing(restoredFolders ?? library.GroupFolders, restored),
+            GroupColors = Groups.ExistingColors(restoredColors ?? library.GroupColors, restored) };
         if (!await Persist(restored)) return false;
         search.Text = ""; collapsed.Clear(); collapsedSections.Clear(); Refresh();
         status.Text = $"Локальный список восстановлен из снимка от {item.Created:dd.MM.yyyy HH:mm}.";
